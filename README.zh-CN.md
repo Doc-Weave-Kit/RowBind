@@ -4,6 +4,18 @@
 
 用一套接口把大型 CSV、XLSX 和 XLSB 文件逐行映射到 Java 对象。支持 Java 8 及以上版本，无第三方依赖。CSV 解析器自行处理带引号的跨行记录，Excel 解析器用 JDK 自带的 ZIP 打开各个部件，XLSX 通过 StAX 读取 XML，XLSB 逐条解析二进制记录。
 
+## Maven
+
+在仓库根目录执行 `mvn clean install`，然后在业务项目的 `pom.xml` 中添加以下依赖。
+
+```xml
+<dependency>
+    <groupId>io.github.doc-weave-kit</groupId>
+    <artifactId>rowbind</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+</dependency>
+```
+
 ## 快速开始
 
 执行 `mvn package` 构建，或将 `src/main/java` 下的源码直接放到项目中。目标类需要无参构造器和可写字段。

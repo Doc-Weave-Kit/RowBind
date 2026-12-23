@@ -2,9 +2,17 @@
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
-  <groupId>io.github.chrislee0</groupId>
+  <groupId>io.github.doc-weave-kit</groupId>
   <artifactId>rowbind</artifactId>
   <version>0.1.0-SNAPSHOT</version>
+  <name>RowBind</name>
+  <description>Stream CSV, XLSX and XLSB records into Java objects with a single Java 8 API.</description>
+  <url>https://github.com/Doc-Weave-Kit/RowBind</url>
+  <scm>
+    <connection>scm:git:https://github.com/Doc-Weave-Kit/RowBind.git</connection>
+    <developerConnection>scm:git:ssh://git@github.com/Doc-Weave-Kit/RowBind.git</developerConnection>
+    <url>https://github.com/Doc-Weave-Kit/RowBind</url>
+  </scm>
   <properties>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <maven.compiler.release>8</maven.compiler.release>

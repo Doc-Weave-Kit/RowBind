@@ -4,6 +4,18 @@
 
 Read CSV, XLSX and XLSB files into Java objects using the same API. Java 8+, no third-party dependencies. The CSV parser reads logical records across character buffers. Excel readers open individual ZIP entries. XLSX uses JDK StAX and XLSB streams binary records directly.
 
+## Maven
+
+Run `mvn clean install` in the repository root, then add this dependency to your application’s `pom.xml`.
+
+```xml
+<dependency>
+    <groupId>io.github.doc-weave-kit</groupId>
+    <artifactId>rowbind</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+</dependency>
+```
+
 ## Start here
 
 Build with `mvn package`, or copy the Java sources under `src/main/java` into your project. Use a regular class with a no-argument constructor and writable fields.
