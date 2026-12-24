@@ -47,6 +47,7 @@ public final class RowBindTest {
             excel(xlsx);
             formulas(xlsx);
             binary(xlsb);
+            numericBinding(xlsb);
             streaming(csv,xlsx,xlsb);
             System.out.println(checks + " checks passed");
         } finally {
@@ -393,6 +394,53 @@ public final class RowBindTest {
         eq(123L, reader.read(1).get(0).id);
         // Even a row with only unmapped inline rich text must be delivered.
         eq(4L, RowBind.read(file, Base.class).sheet(1).limit(4).forEach(item -> true));
+    }
+
+    static class NumericFields {
+        long id = -1;
+        Long boxed;
+        int small;
+        Integer boxedInt;
+        short narrow;
+        Short boxedShort;
+        byte tiny;
+        Byte boxedByte;
+    }
+
+    private static void numericBinding(Path file) throws Exception {
+        BinaryFixtures.workbook(file, 300, false);
+        RowBind<NumericFields> numeric = RowBind.read(file, NumericFields.class)
+                .map("boxed", "id").map("small", "id").map("boxedInt", "id")
+                .map("narrow", "id").map("boxedShort", "id")
+                .map("tiny", "id").map("boxedByte", "id");
+        List<NumericFields> first = numeric.read(2);
+        eq(1L, first.get(0).id);
+        eq(2L, first.get(1).id);
+        eq(Long.valueOf(2), first.get(1).boxed);
+        eq(2, first.get(1).small);
+        eq(Integer.valueOf(2), first.get(1).boxedInt);
+        eq((short)2, first.get(1).narrow);
+        eq(Short.valueOf((short)2), first.get(1).boxedShort);
+        eq((byte)2, first.get(1).tiny);
+        eq(Byte.valueOf((byte)2), first.get(1).boxedByte);
+        // Overflow must use the existing error policies and exact source text.
+        expect(IllegalArgumentException.class, numeric::readAll, "field tiny");
+        List<NumericFields> skipped = numeric.errorPolicy(RowBind.ErrorPolicy.SKIP_ROW).readAll();
+        eq(127, skipped.size());
+        eq("128", numeric.report().samples.get(0).raw);
+        eq(300, numeric.errorPolicy(RowBind.ErrorPolicy.USE_DEFAULT).readAll().size());
+        // One textual consumer of the same column disables the integer shortcut for that slot.
+        RowBind<Item> mixed = RowBind.read(file, Item.class).map("name", v -> "id-" + v, "id");
+        eq("id-2", mixed.read(2).get(1).name);
+        eq(2L, mixed.read(2).get(1).id);
+        eq(11L, RowBind.read(file, Base.class).map("id", v -> v + "1").read(1).get(0).id);
+        eq("2", RowBind.raw(file).read(2).get(1).text(0));
+        // Negative integer and missing/other cell types must not retain a prior row's value.
+        List<Item> details = RowBind.read(file, Item.class).sheet(1).headerRow(3)
+                .allowFormulas(true).read(3);
+        eq(-9L, details.get(0).id);
+        eq(7L, details.get(1).id);
+        eq(0L, details.get(2).id);
     }
 
     private static void binary(Path file) throws Exception {
