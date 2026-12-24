@@ -26,6 +26,8 @@ final class RowScan<T> {
     private List<String> header = new ArrayList<>();
     private Mapping.Plan<T> plan;
     private String[] values;
+    // XLSB exact integers only. Long.MIN_VALUE cannot be a fast-path value.
+    private long[] integers;
     private RowView.Kind[] kinds;
     private boolean nonempty;
     private long rowChars;
@@ -88,10 +90,30 @@ final class RowScan<T> {
         }
     }
 
+    boolean putIntegral(int column, long value) throws IOException {
+        if (plan == null) return false;
+        int slot = plan.slot(column);
+        if (!plan.acceptsIntegral(slot)) return false;
+        // Preserve the old text-based limits without allocating a decimal string.
+        long magnitude = Math.abs(value);
+        int chars = value < 0 ? 2 : 1;
+        while (magnitude >= 10) { magnitude /= 10; chars++; }
+        if (column >= limits.columns || chars > limits.cellChars) throw new IOException("Cell limit exceeded");
+        if ((rowChars += chars) > limits.recordBytes) throw new IOException("Decoded row limit exceeded");
+        if (integers == null) {
+            integers = new long[plan.width()];
+            Arrays.fill(integers, Long.MIN_VALUE);
+        }
+        integers[slot] = value;
+        nonempty = true;
+        return true;
+    }
+
     void reset() {
         if (mapping == null && current != null) ((RowView)current).expire();
         current = null;
         if (values != null) Arrays.fill(values,null);
+        if (integers != null) Arrays.fill(integers,Long.MIN_VALUE);
         if (kinds != null) Arrays.fill(kinds,null);
         nonempty = false;
         width = header.size();
@@ -116,7 +138,7 @@ final class RowScan<T> {
         if (!nonempty) return false;
         read++;
         current = mapping == null ? (T)new RowView(values,kinds,header,excel,date1904,number,width)
-                : plan.bind(number,values,excel,date1904,this);
+                : plan.bind(number,values,integers,excel,date1904,this);
         if (current != null) accepted++;
         if (listener != null && (read % interval == 0 || (read % 256 == 0 && (System.nanoTime()-last)/1000000 >= millis))) {
             last = System.nanoTime();
