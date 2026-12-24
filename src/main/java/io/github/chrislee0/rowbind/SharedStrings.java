@@ -52,14 +52,19 @@ final class SharedStrings implements Closeable {
                 if (zip.scan.storage == RowBind.Storage.MEMORY) throw new IOException("Shared string budget exceeded");
                 store = new StringStore(zip.scan::checkpoint,zip.scan.limits.tempBytes);
                 // Access order differs from SST order. Preserve numeric IDs on disk.
-                for (int i = 0; i < count; i++) store.add(hot.get(i));
+                for (int i = 0; i < count; i++) append(hot.get(i));
             }
-            if (store != null) store.add(value);
+            if (store != null) append(value);
             int id = count++;
             if (store == null || id == index) cache(id, value);
             if (id == index) return value;
         }
         throw new IOException("Missing shared string " + index);
+    }
+
+    private void append(String value) throws IOException {
+        store.add(value);
+        zip.scan.tempBytes = Math.max(zip.scan.tempBytes, store.logicalBytes());
     }
 
     private String nextString() throws IOException, XMLStreamException {
