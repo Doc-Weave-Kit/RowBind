@@ -61,3 +61,7 @@ class Import {
 `sharedStrings(mode, bytes)` 按每项约 160 字节加每个 UTF-16 单元 2 字节估算预算。AUTO 和 HYBRID 先在内存存储，超过预算转为有界 LRU 加磁盘索引。MEMORY 超预算报错，DISK 立即落盘且不缓存。UTF-8 内容和每项 12 字节索引共用临时空间预算。另需两个 64 KiB 缓冲区及解析器、表头、行、批次、元数据和返回结果的内存。临时文件在 java.io.tmpdir 下，关闭时删除。
 
 `limits(new ReadLimits(columns, cellChars, recordBytes, entries, expandedBytes, tempBytes))` 默认为 16,384 列、单元格 1,048,576 字符、二进制记录 16 MiB 或保留行 16,777,216 个解码字符、65,536 个 ZIP 条目、实际解压总量 64 GiB、临时数据 16 GiB。CSV 跳过的字段也计入字符限制。XLSB 字符串另受 65,535 单元限制。XML 禁用外部实体和 DTD。JDK ZIP 元数据或单个巨大 XML 标记仍可能额外占用内存。
+
+## XLSB 整数与临时存储统计
+
+RK/REAL 字面量在 ±(2^53−1) 内为整数时，如果同一来源列的全部目标都是 byte、short、int、long 或对应包装类且未配置文本转换器或显式日期格式，则直接绑定；溢出仍走原有转换及错误策略。原始行、混合类型、小数、日期和公式保持文本路径。`ReadReport.tempBytes` 表示共享字符串临时存储的逻辑峰值字节（含尚未刷盘的缓冲区），并非文件系统实际占用。
