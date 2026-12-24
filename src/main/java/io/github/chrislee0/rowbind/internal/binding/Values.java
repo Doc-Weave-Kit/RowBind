@@ -1,4 +1,4 @@
-package io.github.chrislee0.rowbind;
+package io.github.chrislee0.rowbind.internal.binding;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -10,14 +10,14 @@ import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoField;
 import java.time.temporal.TemporalAccessor;
 
-final class Values {
-    interface Decoder {
+public final class Values {
+    public interface Decoder {
         Object decode(String value, boolean excel, boolean date1904);
     }
 
     private Values() {}
 
-    static Decoder decoder(Class<?> type, DateTimeFormatter format) {
+    public static Decoder decoder(Class<?> type, DateTimeFormatter format) {
         if (format != null) return formatted(type, format);
         if (type == String.class || type == Object.class) return (v, x, d) -> v;
         if (type == int.class || type == Integer.class) return (v, x, d) -> integer(v);

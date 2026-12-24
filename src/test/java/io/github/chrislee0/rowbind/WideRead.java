@@ -12,16 +12,17 @@ import java.util.Arrays;
 /** Repeatable, dependency-free selective vs full mapping benchmark. */
 public final class WideRead {
     private static final int ROWS = 50000;
-    private static final int EXTRA = 30;
+    private static final int EXTRA = 98;
 
     static class Selected {
         int id, c30;
-        String name, c1;
+        String name, c1, c3, c5, c7;
+        int c2, c4, c6;
     }
 
     static class Full extends Selected {
-        String c3, c5, c7, c9, c11, c13, c15, c17, c19, c21, c23, c25, c27, c29;
-        int c2, c4, c6, c8, c10, c12, c14, c16, c18, c20, c22, c24, c26, c28;
+        String c9, c11, c13, c15, c17, c19, c21, c23, c25, c27, c29, c31, c33, c35, c37, c39, c41, c43, c45, c47, c49, c51, c53, c55, c57, c59, c61, c63, c65, c67, c69, c71, c73, c75, c77, c79, c81, c83, c85, c87, c89, c91, c93, c95, c97;
+        int c8, c10, c12, c14, c16, c18, c20, c22, c24, c26, c28, c32, c34, c36, c38, c40, c42, c44, c46, c48, c50, c52, c54, c56, c58, c60, c62, c64, c66, c68, c70, c72, c74, c76, c78, c80, c82, c84, c86, c88, c90, c92, c94, c96, c98;
     }
 
     public static void main(String[] args) throws Exception {
@@ -51,8 +52,8 @@ public final class WideRead {
     static void run(Path dir) throws Exception {
         for (String ext : new String[]{"csv", "xlsb", "xlsx"}) {
             Path file = dir.resolve("wide." + ext);
-            measure(RowBind.read(file, Selected.class), ext + " 4/32");
-            measure(RowBind.read(file, Full.class), ext + " 32/32");
+            measure(RowBind.read(file, Selected.class), ext + " 10/100");
+            measure(RowBind.read(file, Full.class), ext + " 100/100");
         }
     }
 

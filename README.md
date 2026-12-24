@@ -4,6 +4,8 @@
 
 Read CSV, XLSX and XLSB files into Java objects using the same API. Java 8+, no third-party dependencies. The CSV parser reads logical records across character buffers. Excel readers open individual ZIP entries. XLSX uses JDK StAX and XLSB streams binary records directly.
 
+[Streaming API, cancellation and errors](docs/API.md) · [AI guide](docs/AI-GUIDE.md)
+
 ## Maven
 
 Run `mvn clean install` in the repository root, then add this dependency to your application’s `pom.xml`.
@@ -149,7 +151,7 @@ Supported field types include String, Object (raw string), byte/short/int/long/f
 
 Both Excel readers support inline and shared strings, rich text content, numbers, booleans and date serials. RowBind does not render styles, propagate merged cells, or read legacy XLS or encrypted workbooks. Numeric strings reflect stored values, so use text cells for IDs with leading zeros.
 
-For large inputs use callbacks. Heap usage depends on the largest record, current batch, workbook metadata and cached strings. Each Excel reader advances shared strings on demand. Beyond 4,096 entries or 262,144 UTF-16 units it backs strings and offsets with temporary files under `java.io.tmpdir`. A high string index can require reading much of that table even for a short preview. Allow disk space for the UTF-8 payload and 12 bytes per indexed string. These resource estimates assume ordinary, trusted input files.
+For large inputs use callbacks. Heap usage depends on the largest record, current batch, workbook metadata and cached strings. Each Excel reader advances shared strings on demand. Beyond the default estimated 1 MiB cache budget it backs strings and offsets with temporary files under `java.io.tmpdir`. A high string index can require reading much of that table even for a short preview. Allow disk space for the UTF-8 payload and 12 bytes per indexed string. These resource estimates assume ordinary, trusted input files.
 
 ## Large files and column selection
 
@@ -159,6 +161,6 @@ The reader compiles the header into a column-to-slot lookup. Each scan owns a re
 
 ## Verify
 
-Run `sh verify.sh` with a JDK. The standalone checks require no test framework. For a constrained-heap run use `sh verify.sh 12000000`. It generates temporary input files and verifies each object in 5,000-row batches under `-Xmx32m`. XLSX and XLSB data sets are each capped at 1,048,575 rows plus a header. The standalone suite is separate from Maven packaging.
+Run `sh verify.sh` with a JDK. The standalone checks require no test framework. For a constrained-heap run use `sh verify.sh 12000000`. It generates temporary input files and verifies each object in 5,000-row batches under `-Xmx32m`. XLSX and XLSB data sets are each capped at 1,048,575 rows plus a header. Maven runs the core checks during the test phase.
 
-Run `sh verify.sh wide` for a 96 MiB heap benchmark of 50,000 rows and 32 columns per format, mapping 4 or all 32 columns. Each case warms up twice and reports the median of five scans. Time includes row verification and excludes input generation and database writes. CPU time and allocated bytes refer to the reading thread, with -1 for unavailable counters. Allocated bytes per row measure allocation volume, not peak memory. Compare versions using the same JVM, machine and benchmark sources.
+Run `sh verify.sh wide` for a 96 MiB heap benchmark of 50,000 rows and 100 columns per format, mapping 10 or all 100 columns. Each case warms up twice and reports the median of five scans. Time includes row verification and excludes input generation and database writes. CPU time and allocated bytes refer to the reading thread, with -1 for unavailable counters. Allocated bytes per row measure allocation volume, not peak memory. Compare versions using the same JVM, machine and benchmark sources.

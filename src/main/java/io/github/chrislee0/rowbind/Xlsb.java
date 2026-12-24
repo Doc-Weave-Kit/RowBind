@@ -1,7 +1,6 @@
 package io.github.chrislee0.rowbind;
 
 import java.io.IOException;
-import java.util.zip.ZipFile;
 import javax.xml.stream.XMLStreamException;
 
 /** Workbook and worksheet streams, using MS-XLSB section 2.3.2 record numbers. */
@@ -11,7 +10,7 @@ final class Xlsb extends Excel {
             FORMULA_BOOL = 10, FORMULA_ERROR = 11, RICH = 62;
     private static final int BEGIN_DATA = 145, END_DATA = 146, WB_PROP = 153, BUNDLE_SHEET = 156;
 
-    Xlsb(ZipFile zip) {
+    Xlsb(PackageInput zip) {
         super(zip);
     }
 
@@ -30,37 +29,52 @@ final class Xlsb extends Excel {
         }
     }
 
-    @Override void rows(String path, SharedStrings table, RowScan<?> sink) throws IOException, XMLStreamException {
-        try (Biff in = new Biff(zip, path)) {
-            int nextColumn = 0;
-            long row = 0;
-            boolean inData = false;
-            int type;
-            while ((type = in.next()) >= 0) {
-                if (type == BEGIN_DATA) inData = true;
-                if (!inData) continue;
-                if (type == ROW || type == END_DATA) {
-                    if (row != 0 && !sink.end(row, date1904)) return;
-                    if (type == END_DATA) return;
-                    long next = 1L + in.i32();
-                    if (next <= row || next > 1048576) throw new IOException("Invalid XLSB row " + next);
-                    row = next;
-                    nextColumn = 0;
-                } else if (type <= 18 || type == RICH) {
-                    if (row == 0) throw new IOException("XLSB cell before first row");
-                    // Short cell variants omit the column and follow the previous cell.
-                    boolean shortCell = type >= 12 && type <= 18;
-                    int col = shortCell ? nextColumn : in.i32();
-                    if (col < nextColumn || col >= 16384) throw new IOException("Invalid XLSB column " + col);
-                    nextColumn = col + 1;
-                    in.skip(4); // style and phonetic flags
-                    int kind = shortCell ? type - 11 : type;
-                    if (!sink.wants(col) && skipLiteral(in, kind, sink)) continue;
-                    sink.put(col, value(in, kind, row, col, table));
-                }
+    private Biff in;
+    private int nextColumn;
+    private long row;
+    private boolean inData, done, pending;
+
+    @Override void init(String path) throws IOException { part = in = new Biff(zip,path); }
+
+    @Override public long next(RowScan<?> sink) throws IOException, XMLStreamException {
+        if (done) return -1;
+        int type;
+        while ((type = pending ? ROW : in.next()) >= 0) {
+            if (type == BEGIN_DATA) inData = true;
+            if (!inData) continue;
+            if (type == END_DATA) {
+                done = true;
+                return row == 0 ? -1 : row;
             }
-            throw new IOException("Missing XLSB end of worksheet data");
+            if (type == ROW) {
+                if (!pending && row != 0) {
+                    pending = true;
+                    return row;
+                }
+                pending = false;
+                long next = 1L + in.i32();
+                if (next <= row || next > 1048576) throw new IOException("Invalid XLSB row " + next);
+                row = next;
+                nextColumn = 0;
+            } else if (type <= 18 || type == RICH) {
+                if (row == 0) throw new IOException("XLSB cell before first row");
+                boolean shortCell = type >= 12 && type <= 18;
+                int col = shortCell ? nextColumn : in.i32();
+                if (col < nextColumn || col >= 16384 || col >= sink.limits.columns)
+                    throw new IOException("Invalid XLSB column " + col);
+                if ((nextColumn & 63) == 0) sink.checkpoint();
+                nextColumn = col + 1;
+                in.skip(4);
+                int kind = shortCell ? type - 11 : type;
+                if (!sink.wants(col) && skipLiteral(in, kind, sink)) continue;
+                RowView.Kind cell = kind >= FORMULA_STRING && kind <= FORMULA_ERROR ? RowView.Kind.FORMULA
+                    : kind == BLANK ? RowView.Kind.BLANK : kind == BOOL ? RowView.Kind.BOOLEAN
+                    : kind == RK || kind == REAL ? RowView.Kind.NUMBER
+                    : kind == ERROR ? RowView.Kind.ERROR : RowView.Kind.STRING;
+                sink.put(col, value(in, kind, row, col, table), cell);
+            }
         }
+        throw new IOException("Missing XLSB end of worksheet data");
     }
 
     // Skip formatting, never validation. Formulas and shared strings always take the regular path.
@@ -85,6 +99,8 @@ final class Xlsb extends Excel {
             throws IOException, XMLStreamException {
         boolean formula = type >= FORMULA_STRING && type <= FORMULA_ERROR;
         if (formula) checkFormula(row, col);
+        if (formula && formulas == RowBind.FormulaPolicy.FORMULA_TEXT)
+            throw formulaError(row,col,"XLSB formula text unavailable");
         try {
             String result;
             switch (type) {

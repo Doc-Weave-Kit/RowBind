@@ -5,11 +5,10 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
-import java.util.zip.ZipFile;
 import javax.xml.stream.XMLStreamException;
 
 final class Xlsx extends Excel {
-    Xlsx(ZipFile zip) {
+    Xlsx(PackageInput zip) {
         super(zip);
     }
 
@@ -25,22 +24,21 @@ final class Xlsx extends Excel {
         }
     }
 
-    @Override void rows(String path, SharedStrings table, RowScan<?> sink) throws IOException, XMLStreamException {
-        try (Xml xml = new Xml(zip, path, factory)) {
-            readRows(xml, table, sink);
-        }
+    private Xml xml;
+    private long number;
+    private boolean inData;
+    @Override void init(String path) throws IOException, XMLStreamException {
+        part = xml = new Xml(zip,path,factory);
     }
 
-    private void readRows(Xml xml, SharedStrings table, RowScan<?> sink) throws IOException, XMLStreamException {
-        long number = 0;
-        boolean inData = false;
+    @Override public long next(RowScan<?> sink) throws IOException, XMLStreamException {
         while (xml.next()) {
             if (xml.start("sheetData")) inData = true;
-            if (xml.end("sheetData")) return;
+            if (xml.end("sheetData")) return -1;
             if (!inData || !xml.start("row")) continue;
             String row = xml.attr("r");
             long next = row == null ? number + 1 : Long.parseLong(row);
-            if (next <= number) throw new IOException("Unordered worksheet row " + next);
+            if (next <= number || next > 1048576) throw new IOException("Unordered worksheet row " + next);
             number = next;
             int nextColumn = 0;
             String tag;
@@ -48,12 +46,14 @@ final class Xlsx extends Excel {
                 if (!"c".equals(tag)) continue;
                 String ref = xml.attr("r");
                 int col = ref == null ? nextColumn : column(ref);
-                if (col < nextColumn || col >= 16384) throw new IOException("Invalid cell position: " + ref);
+                if (col < nextColumn || col >= 16384 || col >= sink.limits.columns) throw new IOException("Invalid cell position: " + ref);
+                if ((nextColumn & 63) == 0) sink.checkpoint();
                 nextColumn = col + 1;
                 cell(xml, table, number, col, sink);
             }
-            if (!sink.end(number, date1904)) return;
+            return number;
         }
+        throw new IOException("Missing worksheet data");
     }
 
     private static int column(String ref) throws IOException {
@@ -71,6 +71,7 @@ final class Xlsx extends Excel {
             throws IOException, XMLStreamException {
         String type = xml.attr("t");
         String value = null;
+        String expression = null;
         boolean formula = false;
         boolean capture = sink.wants(col) || "s".equals(type);
         String tag;
@@ -78,6 +79,7 @@ final class Xlsx extends Excel {
             if ("f".equals(tag)) {
                 checkFormula(row, col);
                 formula = true;
+                if (formulas == RowBind.FormulaPolicy.FORMULA_TEXT) expression = xml.text();
             } else if (!capture && !formula && ("is".equals(tag) || "v".equals(tag))) {
                 if (xml.skipValue()) sink.markNonempty();
             } else if ("is".equals(tag)) {
@@ -86,8 +88,16 @@ final class Xlsx extends Excel {
                 value = xml.text();
             }
         }
+        if (expression != null) {
+            if (expression.isEmpty()) throw formulaError(row,col,"formula text unavailable");
+            sink.put(col,expression,RowView.Kind.FORMULA);
+            return;
+        }
         if (formula) validateResult(row, col, type, value);
-        if (value == null || value.isEmpty()) return;
+        if (value == null) {
+            sink.put(col,"",RowView.Kind.BLANK);
+            return;
+        }
         if ("s".equals(type)) {
             try {
                 value = table.get(Integer.parseInt(value.trim()));
@@ -97,7 +107,10 @@ final class Xlsx extends Excel {
             }
         }
         if ("str".equals(type)) value = Xml.unescape(value);
-        sink.put(col, value);
+        RowView.Kind kind = formula ? RowView.Kind.FORMULA : "e".equals(type) ? RowView.Kind.ERROR
+            : "b".equals(type) ? RowView.Kind.BOOLEAN : type == null || "n".equals(type)
+            ? (value.isEmpty() ? RowView.Kind.BLANK : RowView.Kind.NUMBER) : RowView.Kind.STRING;
+        sink.put(col, value, kind);
     }
 
     private void validateResult(long row, int col, String type, String value) throws IOException {

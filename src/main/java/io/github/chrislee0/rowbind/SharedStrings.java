@@ -1,10 +1,10 @@
 package io.github.chrislee0.rowbind;
+import io.github.chrislee0.rowbind.internal.storage.StringStore;
 
 import java.io.Closeable;
 import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.zip.ZipFile;
 import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamException;
 
@@ -13,22 +13,24 @@ import javax.xml.stream.XMLStreamException;
  * set. Once it fills, spill the complete prefix and append new entries on disk.
  */
 final class SharedStrings implements Closeable {
-    private static final int MAX_ENTRIES = 4096;
-    private static final int MAX_CHARS = 256 * 1024;
+    private final long budget;
+    private long used;
+    private static long cost(String value) { return 160L + 2L * value.length(); }
 
-    private final ZipFile zip;
+    private final PackageInput zip;
     private final String path;
     private final XMLInputFactory factory;
     private final Map<Integer, String> hot = new LinkedHashMap<>(128, 0.75f, true);
-    private int chars;
+
     private int count;
     private Xml xml;
     private final boolean binary;
     private Biff biff;
     private StringStore store;
 
-    SharedStrings(ZipFile zip, String path, XMLInputFactory factory, boolean binary) {
+    SharedStrings(PackageInput zip, String path, XMLInputFactory factory, boolean binary) {
         this.zip = zip;
+        budget = zip.scan.storage == RowBind.Storage.DISK ? 0 : zip.scan.budget;
         this.path = path;
         this.factory = factory;
         this.binary = binary;
@@ -44,8 +46,11 @@ final class SharedStrings implements Closeable {
             return value;
         }
         while ((value = nextString()) != null) {
-            if (store == null && (count >= MAX_ENTRIES || chars + value.length() > MAX_CHARS)) {
-                store = new StringStore();
+            if (count == Integer.MAX_VALUE) throw new IOException("Too many shared strings");
+            if ((count & 255) == 0) zip.scan.checkpoint();
+            if (store == null && used + cost(value) > budget) {
+                if (zip.scan.storage == RowBind.Storage.MEMORY) throw new IOException("Shared string budget exceeded");
+                store = new StringStore(zip.scan::checkpoint,zip.scan.limits.tempBytes);
                 // Access order differs from SST order. Preserve numeric IDs on disk.
                 for (int i = 0; i < count; i++) store.add(hot.get(i));
             }
@@ -74,20 +79,18 @@ final class SharedStrings implements Closeable {
     }
 
     private void cache(int index, String value) {
+        if (cost(value) > budget) return;
         hot.put(index, value);
-        chars += value.length();
-        while (hot.size() > MAX_ENTRIES || chars > MAX_CHARS) {
+        used += cost(value);
+        while (used > budget) {
             Integer oldest = hot.keySet().iterator().next();
-            chars -= hot.remove(oldest).length();
+            used -= cost(hot.remove(oldest));
         }
     }
 
     @Override public void close() throws IOException {
-        try {
-            if (xml != null) xml.close();
-            if (biff != null) biff.close();
-        } finally {
-            if (store != null) store.close();
+        try (StringStore data = store; Xml input = xml; Biff records = biff) {
+            // Release all three even if one close fails.
         }
     }
 }

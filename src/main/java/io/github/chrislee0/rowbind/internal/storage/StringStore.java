@@ -1,4 +1,4 @@
-package io.github.chrislee0.rowbind;
+package io.github.chrislee0.rowbind.internal.storage;
 
 import java.io.Closeable;
 import java.io.EOFException;
@@ -11,30 +11,38 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 
 /** Fixed-size disk index plus variable-length UTF-8 payload. */
-final class StringStore implements Closeable {
+public final class StringStore implements Closeable {
     private static final int RECORD_BYTES = 12;
-    private final Spool data = new Spool();
+    private final Spool data;
+    private final Runnable check;
+    private final long maxBytes;
     private final Spool index;
     private final ByteBuffer record = ByteBuffer.allocate(RECORD_BYTES);
 
-    StringStore() throws IOException {
+    public StringStore(Runnable check, long maxBytes) throws IOException {
+        this.check = check;
+        this.maxBytes = maxBytes;
+        data = new Spool();
         try {
             index = new Spool();
         } catch (IOException | RuntimeException e) {
-            data.close();
+            try { data.close(); } catch (IOException cleanup) { e.addSuppressed(cleanup); }
             throw e;
         }
     }
 
-    void add(String value) throws IOException {
+    public void add(String value) throws IOException {
+        check.run();
         byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
         record.clear();
+        if (maxBytes - data.size - index.size < RECORD_BYTES+(long)bytes.length)
+            throw new IOException("Shared string temporary storage limit exceeded");
         record.putLong(data.size).putInt(bytes.length);
         index.append(record.array());
         data.append(bytes);
     }
 
-    String get(int id) throws IOException {
+    public String get(int id) throws IOException {
         record.clear();
         index.read((long) id * RECORD_BYTES, record);
         record.flip();
@@ -45,11 +53,7 @@ final class StringStore implements Closeable {
     }
 
     @Override public void close() throws IOException {
-        try {
-            index.close();
-        } finally {
-            data.close();
-        }
+        try (Spool values = data; Spool offsets = index) { /* discard unflushed data */ }
     }
 
     private static final class Spool implements Closeable {
@@ -83,14 +87,14 @@ final class StringStore implements Closeable {
             if (offset + target.remaining() > size - buffer.position()) flush();
             while (target.hasRemaining()) {
                 int n = channel.read(target, offset);
-                if (n < 0) throw new EOFException("Truncated shared string store");
+                if (n <= 0) throw new EOFException("Truncated shared string store");
                 offset += n;
             }
         }
 
         private void flush() throws IOException {
             buffer.flip();
-            while (buffer.hasRemaining()) channel.write(buffer);
+            while (buffer.hasRemaining()) if (channel.write(buffer) <= 0) throw new IOException("Spool stalled");
             buffer.clear();
         }
 

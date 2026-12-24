@@ -47,12 +47,89 @@ public final class RowBindTest {
             excel(xlsx);
             formulas(xlsx);
             binary(xlsb);
+            streaming(csv,xlsx,xlsb);
             System.out.println(checks + " checks passed");
         } finally {
             Files.deleteIfExists(csv);
             Files.deleteIfExists(xlsx);
             Files.deleteIfExists(xlsb);
         }
+    }
+
+    private static void streaming(Path csv, Path xlsx, Path xlsb) throws Exception {
+        write(csv,"id,name,extra\r\n1,,\r\n2,abc\r\n3,z,x\r\n");
+        RowBind<RowView> raw = RowBind.raw(csv);
+        RowView first, saved;
+        try (RowCursor<RowView> rows = raw.cursor()) {
+            eq(true,rows.next());
+            first = rows.get();
+            saved = first.snapshot();
+            eq(RowView.Kind.STRING,first.kind(1));
+            eq("",first.text(1));
+            eq(true,rows.next());
+            eq(RowView.Kind.MISSING,rows.get().kind(2));
+            expect(IllegalStateException.class, () -> first.text(0), "expired");
+            eq(1L,saved.longValue(0));
+            expect(IllegalStateException.class, raw::cursor, "Recursive");
+        }
+        eq(ReadReport.Reason.CLOSED,raw.report().reason);
+        eq(3,raw.readAll().size());
+        eq(1L,raw.read(1).get(0).longValue(0));
+        eq(ReadReport.Reason.LIMIT,raw.report().reason);
+        eq(3L,raw.forEachBatch(4, batch -> false));
+        eq(ReadReport.Reason.CALLBACK_STOP,raw.report().reason);
+        eq(2L,raw.forEachBatch(2, batch -> false));
+        eq(ReadReport.Reason.CALLBACK_STOP,raw.report().reason);
+        write(csv,"ＩＤ,name\n1,a\nbad,b\nxxx,c\n4,d");
+        List<ReadReport> updates = new ArrayList<>();
+        RowBind<Item> typed = RowBind.read(csv,Item.class)
+                .normalizeUnicode(java.text.Normalizer.Form.NFKC)
+                .errorPolicy(RowBind.ErrorPolicy.COLLECT).errorLimits(1,0)
+                .progress(1,1000,updates::add);
+        eq(2,typed.readAll().size());
+        eq(4,updates.size());
+        eq(2L,typed.report().errors);
+        eq(2L,typed.report().skipped);
+        eq(1,typed.report().samples.size());
+        eq(3L,typed.report().samples.get(0).row);
+        eq("bad",typed.report().samples.get(0).raw);
+        eq(0L,typed.errorPolicy(RowBind.ErrorPolicy.USE_DEFAULT).readAll().get(1).id);
+        eq(null,RowBind.read(csv,Item.class).map("name",v -> { throw new IllegalArgumentException(); })
+                .errorPolicy(RowBind.ErrorPolicy.USE_NULL).read(1).get(0).name);
+        expect(IllegalArgumentException.class,typed.errorLimits(0,1)::readAll,"Row 3");
+        expect(IOException.class,RowBind.raw(csv).limits(new ReadLimits(1,32,256,20,1000,0))::readAll,"Column limit");
+        Fixtures.workbook(xlsx,10000,false);
+        BinaryFixtures.workbook(xlsb,10000,false);
+        for (Path file : Arrays.asList(xlsx,xlsb)) {
+            for (RowBind.Storage mode : RowBind.Storage.values()) {
+                RowBind<RowView> reader = RowBind.raw(file).sharedStrings(mode,
+                        mode == RowBind.Storage.MEMORY ? 4000000 : 512);
+                eq("名字-1",reader.read(1).get(0).text(1));
+                eq(10000L,reader.forEach(row -> true));
+                eq(ReadReport.Reason.COMPLETED,reader.report().reason);
+            }
+            expect(IOException.class,RowBind.raw(file).sharedStrings(RowBind.Storage.MEMORY,1)::readAll,"budget");
+            expect(IOException.class,RowBind.raw(file).sharedStrings(RowBind.Storage.DISK,0)
+                    .limits(new ReadLimits(128,65535,100000,64,10000000,0))::readAll,"temporary");
+            expect(IOException.class,RowBind.raw(file).limits(new ReadLimits(128,65535,100000,64,8,0))::readAll,"limit");
+            for (int point : new int[]{1,15,300}) {
+                RuntimeException stop = new IllegalStateException("stop");
+                int[] calls = {0};
+                RowBind<RowView> reader = RowBind.raw(file).errorPolicy(RowBind.ErrorPolicy.SKIP_ROW)
+                        .sharedStrings(RowBind.Storage.DISK,0)
+                        .cancellationCheck(() -> { if (++calls[0]==point) throw stop; });
+                try { reader.forEach(row -> true); throw new AssertionError(); }
+                catch (RuntimeException e) { eq(stop,e); }
+                eq(1,reader.cancellationCheck(() -> {}).read(1).size());
+            }
+        }
+        RowView formula = RowBind.raw(xlsx).sheet("明细").formulaPolicy(RowBind.FormulaPolicy.FORMULA_TEXT)
+                .sharedStrings(RowBind.Storage.HYBRID,256).read(1).get(0);
+        eq("6+1",formula.text(26));
+        eq(RowView.Kind.FORMULA,formula.kind(26));
+        eq(RowView.Kind.NUMBER,formula.kind(27));
+        eq(LocalDateTime.of(1900,3,1,12,0),formula.dateTime(27));
+        eq(RowView.Kind.MISSING,formula.kind(1));
     }
 
     private static void csvRecords(Path file) throws Exception {
@@ -134,7 +211,7 @@ public final class RowBindTest {
             for (int i = 0; i < 1100; i++) out.write(block);
             out.write("\",42\n");
         }
-        eq("id-42", reader.readAll().get(0).name);
+        eq("id-42", reader.limits(new ReadLimits(16384, 40<<20, 48<<20, 100, 1L<<30, 0)).readAll().get(0).name);
     }
 
     private static void mappings(Path file) throws Exception {

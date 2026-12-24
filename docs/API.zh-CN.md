@@ -1,0 +1,63 @@
+# 流式读取 API
+
+[字段映射和转换](../README.zh-CN.md) · [English](API.md) · [性能验证](../benchmarks/README.md)
+
+所有读取入口共用同步游标。每个读取器限单线程使用，切换工作表前应结束或关闭当前游标。库负责内部文件流、ZIP 和临时文件，不启动后台线程。
+
+```java
+import io.github.chrislee0.rowbind.*;
+import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.CancellationException;
+
+class Import {
+    static void run(Path file, AtomicBoolean stop) throws Exception {
+        RowBind<RowView> input = RowBind.raw(file)
+            .sharedStrings(RowBind.Storage.AUTO, 1L << 20)
+            .cancellationCheck(() -> {
+                if (stop.get()) throw new CancellationException();
+            });
+        try (RowCursor<RowView> rows = input.cursor()) {
+            while (rows.next()) {
+                RowView row = rows.get();
+                long id = row.longValue(0);
+                String name = row.text(1);
+                // 在此把当前行绑定到数据库记录。
+            }
+        }
+        ReadReport report = input.report();
+        System.out.println(report.reason + " " + report.accepted);
+    }
+}
+```
+
+对接 SQL Server Bulk Copy 时，在应用层实现驱动的 ISQLServerBulkData。next 推进游标，getRowData 按目标列顺序从当前行取值。JDBC 类型、精度、小数位、事务、异常转换和取消语句由适配器管理。失败后同时关闭游标和 Bulk Copy。
+
+## 数据生命周期
+
+- `RowBind.read(path, Type.class)` 与 `RowBind.raw(path)` 都支持 cursor、forEach、forEachBatch、read(n)、readAll。仅当 next 返回 true 后才能 get。可以重复关闭。limit 只计接收的非空行。回调返回 false 正常停止，每批为独立列表，最后一批允许不足。
+- RowView 在下一次推进或关闭后失效。需保留时调用 `snapshot()`。批次和全量返回值已经持有快照。每行创建独立对象。未限制行数时 readAll 内存随结果增长。
+- 用 headers、number、size、kind、text、decimal、longValue、booleanValue、dateTime 读取原始内容。行号从 1 开始，列下标从 0 开始。MISSING 表示缺失，BLANK 表示 Excel 明确的空单元格，STRING 可以是空字符串。CSV 单元格保留文本。对象映射跳过空值并保留初始化值，完全空行跳过。
+- 取消只通过 `cancellationCheck(Runnable)`。中断判断、状态和异常由调用方定义。输入、行列、共享字符串和批次处理中检查，取消异常不进入行错误策略。阻塞 I/O、业务回调和 JDBC 调用可能延迟退出。
+- `progress(10000,1000,listener)` 每 10,000 条非空记录或约 1 秒回调一次，每 256 条检查时间。`report()` 返回读取、接收、跳过和错误数、错误样本、耗时、吞吐和结束原因。正常结束包括 COMPLETED、LIMIT、CALLBACK_STOP、CLOSED。不会为估算进度预扫输入。
+
+## 映射与错误
+
+`normalizeUnicode(java.text.Normalizer.Form.NFKC)` 可在处理空白和大小写前统一表头和别名。重复匹配默认报错。别名按声明顺序匹配，字段转换器替代全局转换器，日期解析在文本转换之后。表头或映射变更时重新编译最近一次绑定计划。
+
+| ErrorPolicy | 转换失败时的处理 |
+|---|---|
+| FAIL_FAST | 默认立即抛出，包含行、列、字段和原因。 |
+| SKIP_ROW、COLLECT | 跳过错误行，按配置保留有限样本。 |
+| USE_NULL | 引用字段置空，基本类型报错。 |
+| USE_DEFAULT | 保留对象中原来的初始化值。 |
+
+`errorPolicy(RowBind.ErrorPolicy.COLLECT).errorLimits(50,1000)` 最多保留 50 条，在第 1,000 个错误时终止。默认保留 100 条，无终止阈值。样本含工作表、行列、表头、字段、最多 128 个原始字符和原因，可能包含敏感内容。格式损坏、I/O、公式策略、构造器及取消异常均直接抛出。
+
+`formulaPolicy(RowBind.FormulaPolicy.REJECT)` 默认拒绝公式，包括未映射列。CACHED_VALUE 等同 allowFormulas(true)，缓存可能过期，缺失、非法值或错误结果会报错，空文本缓存有效。FORMULA_TEXT 返回 XLSX 存储的表达式，不含前导等号。该模式无法还原没有表达式的共享公式从属单元格或 XLSB 二进制公式。CSV 保留字面值。
+
+## 资源限制
+
+`sharedStrings(mode, bytes)` 按每项约 160 字节加每个 UTF-16 单元 2 字节估算预算。AUTO 和 HYBRID 先在内存存储，超过预算转为有界 LRU 加磁盘索引。MEMORY 超预算报错，DISK 立即落盘且不缓存。UTF-8 内容和每项 12 字节索引共用临时空间预算。另需两个 64 KiB 缓冲区及解析器、表头、行、批次、元数据和返回结果的内存。临时文件在 java.io.tmpdir 下，关闭时删除。
+
+`limits(new ReadLimits(columns, cellChars, recordBytes, entries, expandedBytes, tempBytes))` 默认为 16,384 列、单元格 1,048,576 字符、二进制记录 16 MiB 或保留行 16,777,216 个解码字符、65,536 个 ZIP 条目、实际解压总量 64 GiB、临时数据 16 GiB。CSV 跳过的字段也计入字符限制。XLSB 字符串另受 65,535 单元限制。XML 禁用外部实体和 DTD。JDK ZIP 元数据或单个巨大 XML 标记仍可能额外占用内存。
