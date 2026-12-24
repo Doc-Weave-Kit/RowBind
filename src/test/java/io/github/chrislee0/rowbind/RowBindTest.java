@@ -108,6 +108,8 @@ public final class RowBindTest {
                 eq("名字-1",reader.read(1).get(0).text(1));
                 eq(10000L,reader.forEach(row -> true));
                 eq(ReadReport.Reason.COMPLETED,reader.report().reason);
+                if (mode == RowBind.Storage.MEMORY) eq(0L,reader.report().tempBytes);
+                else eq(true,reader.report().tempBytes > 0);
             }
             expect(IOException.class,RowBind.raw(file).sharedStrings(RowBind.Storage.MEMORY,1)::readAll,"budget");
             expect(IOException.class,RowBind.raw(file).sharedStrings(RowBind.Storage.DISK,0)
@@ -424,7 +426,7 @@ public final class RowBindTest {
         eq((byte)2, first.get(1).tiny);
         eq(Byte.valueOf((byte)2), first.get(1).boxedByte);
         // Overflow must use the existing error policies and exact source text.
-        expect(IllegalArgumentException.class, numeric::readAll, "field tiny");
+        expect(IllegalArgumentException.class, numeric::readAll, "Row 129");
         List<NumericFields> skipped = numeric.errorPolicy(RowBind.ErrorPolicy.SKIP_ROW).readAll();
         eq(127, skipped.size());
         eq("128", numeric.report().samples.get(0).raw);
