@@ -71,7 +71,15 @@ final class Xlsb extends Excel {
                     : kind == BLANK ? RowView.Kind.BLANK : kind == BOOL ? RowView.Kind.BOOLEAN
                     : kind == RK || kind == REAL ? RowView.Kind.NUMBER
                     : kind == ERROR ? RowView.Kind.ERROR : RowView.Kind.STRING;
-                sink.put(col, value(in, kind, row, col, table), cell);
+                if (kind == RK || kind == REAL) {
+                    double numeric = kind == RK ? rk(in.i32()) : in.real();
+                    if (!Double.isFinite(numeric)) throw new IOException("Non-finite numeric result");
+                    if (Math.abs(numeric) <= 9007199254740991L && numeric == (long)numeric
+                            && sink.putIntegral(col, (long)numeric)) continue;
+                    sink.put(col, number(numeric), cell);
+                } else {
+                    sink.put(col, value(in, kind, row, col, table), cell);
+                }
             }
         }
         throw new IOException("Missing XLSB end of worksheet data");
@@ -105,7 +113,6 @@ final class Xlsb extends Excel {
             String result;
             switch (type) {
                 case BLANK: return "";
-                case RK: return number(rk(in.i32()));
                 case ERROR: return error(in.u8());
                 case RICH: return in.rich();
                 case SHARED: return table.get(in.i32());
@@ -113,7 +120,6 @@ final class Xlsb extends Excel {
                 case FORMULA_STRING:
                     result = in.wide();
                     break;
-                case REAL:
                 case FORMULA_NUMBER:
                     result = number(in.real());
                     break;
