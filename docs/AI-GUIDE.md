@@ -7,3 +7,7 @@ Read the [streaming contracts](API.md) and [mapping examples](../README.md). Use
 - Supply only cancellationCheck(Runnable). Keep callbacks outside conversion error handling. Test original exception identity, re-entry after failure, valid early stop and cleanup at every source boundary.
 - Validate every visited formula even when a column is skipped. Reject by default. Never evaluate formula code or infer missing cached values.
 - Check counts against actual inflated input. Test low budgets and malformed records with sh verify.sh, then run the [wide and large benchmarks](../benchmarks/README.md).
+
+## Performance and resource reporting
+
+Exact XLSB literal integers may bypass string conversion for integer DTO fields. Custom converters, formatted dates, non-integral values and formulas retain the text path. Do not trade source-text or precision semantics for throughput. `ReadReport.tempBytes` measures peak logical shared-string temporary storage, not heap or physical filesystem usage. Claim performance improvements only after running benchmarks.
