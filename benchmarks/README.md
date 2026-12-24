@@ -21,3 +21,7 @@ java -cp "$JMH_LIB/*:target/jmh" org.openjdk.jmh.Main BindingBenchmark -jvmArgs 
 ```
 
 One fork with three one-second warmups and five one-second measurements gave 1.55 ns/op for a typed method reference, 2.85 for an exact MethodHandle, 2.74 for Field.setInt and 3.91 for Field.set with boxing. These are monomorphic assignments to a single primitive field. The production mapper supports private fields without requiring setters. A heterogeneous end-to-end comparison is necessary before switching it.
+
+## Resource measurements (new harness; results pending)
+
+`sh verify.sh 10000000` now also prints the sum of JVM heap memory-pool peaks (an upper bound, not a simultaneous heap peak), GC count/time deltas, and peak logical shared-string spool bytes (including buffers; not filesystem blocks). The generated Excel fixtures use unique strings. After each full scan a cooperative cancellation probe requests stop in a row callback and measures time to exception return, including reader cleanup. It verifies original exception identity and reopening. This does not measure cancellation while blocked in external IO or JDBC. Run on the same JVM/host before and after the numeric optimization; do not compare unverified figures against the historical baseline.
