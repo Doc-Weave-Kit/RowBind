@@ -34,7 +34,7 @@ final class RowScan<T> {
     private int width;
     boolean date1904;
     String sheet;
-    long read, accepted, errors;
+    long read, accepted, errors, tempBytes;
     T current;
     RuntimeException cancelled;
 
