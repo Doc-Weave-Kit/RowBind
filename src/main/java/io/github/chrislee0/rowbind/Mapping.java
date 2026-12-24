@@ -1,4 +1,5 @@
 package io.github.chrislee0.rowbind;
+import io.github.chrislee0.rowbind.internal.binding.Values;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -75,7 +76,8 @@ final class Mapping<T> {
     private BiFunction<String, String, String> globalConverter;
 
     @SuppressWarnings("unchecked")
-    Mapping(Class<T> type) {
+    Mapping(Class<T> type, boolean raw) {
+        if (raw) { model = null; return; }
         model = (Model<T>) MODELS.get(type);
     }
 
@@ -106,6 +108,7 @@ final class Mapping<T> {
 
     void add(String field, Duplicate policy, boolean startsWith, String[] aliases,
              DateTimeFormatter format, Function<String, String> converter) {
+        if (model == null) throw new IllegalStateException("Cannot map raw rows");
         if (!model.fields.containsKey(field)) throw new IllegalArgumentException("Unknown writable field: " + field);
         if (aliases.length == 0 && (format != null || converter != null)) aliases = new String[]{field};
         if (aliases.length == 0) throw new IllegalArgumentException("Missing aliases for " + field);
@@ -116,7 +119,10 @@ final class Mapping<T> {
         lastPlan = null;
     }
 
+    private java.text.Normalizer.Form unicode;
+    void normalizeUnicode(java.text.Normalizer.Form form) { unicode = form; lastPlan = null; }
     private String normalize(String text) {
+        if (unicode != null) text = java.text.Normalizer.normalize(text,unicode);
         if (ignoreWhitespace) {
             StringBuilder out = new StringBuilder(text.length());
             for (int i = 0; i < text.length(); i++) {
@@ -221,14 +227,16 @@ final class Mapping<T> {
             return width;
         }
 
-        T bind(long row, String[] values, boolean excel, boolean date1904) {
+        T bind(long row, String[] values, boolean excel, boolean date1904, RowScan<?> scan) {
             T result;
             try {
                 result = constructor.newInstance();
             } catch (ReflectiveOperationException e) {
                 throw new IllegalArgumentException("Cannot create DTO at row " + row, e);
             }
+            int index = 0;
             for (Column column : columns) {
+                if ((++index & 63) == 0) scan.checkpoint();
                 String value = values[column.slot];
                 if (value == null) continue;
                 try {
@@ -237,9 +245,21 @@ final class Mapping<T> {
                         if (value == null || value.isEmpty()) continue;
                     }
                     column.field.set(result, column.decoder.decode(value, excel, date1904));
-                } catch (IllegalAccessException | RuntimeException e) {
-                    throw new IllegalArgumentException("Row " + row + ", column " + (column.index + 1)
-                            + ", field " + column.field.getName() + ": invalid value", e);
+                } catch (IllegalAccessException e) {
+                    throw new IllegalStateException(e);
+                } catch (RuntimeException e) {
+                    scan.error(row,column.index,column.field.getName(),values[column.slot],e);
+                    switch (scan.policy) {
+                        case COLLECT: case SKIP_ROW: return null;
+                        case USE_NULL:
+                            if (column.field.getType().isPrimitive())
+                                throw new IllegalArgumentException("Cannot set primitive to null",e);
+                            try { column.field.set(result,null); }
+                            catch (IllegalAccessException failure) { throw new IllegalStateException(failure); }
+                            break;
+                        case USE_DEFAULT: break;
+                        default: throw e;
+                    }
                 }
             }
             return result;

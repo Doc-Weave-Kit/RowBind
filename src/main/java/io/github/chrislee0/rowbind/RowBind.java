@@ -34,7 +34,50 @@ public final class RowBind<T> {
     private long limit = Long.MAX_VALUE;
     private long headerRow = 1;
     private boolean reading;
-    private boolean allowFormulas;
+    public enum Storage { MEMORY, DISK, HYBRID, AUTO }
+    public enum FormulaPolicy { REJECT, CACHED_VALUE, FORMULA_TEXT }
+    public enum ErrorPolicy { FAIL_FAST, SKIP_ROW, USE_NULL, USE_DEFAULT, COLLECT }
+
+    Runnable check;
+    Storage storage = Storage.AUTO;
+    FormulaPolicy formulas = FormulaPolicy.REJECT;
+    ErrorPolicy policy = ErrorPolicy.FAIL_FAST;
+    ReadLimits limits = ReadLimits.defaults();
+    long budget = 1L << 20, threshold, interval = 10000, millis = 1000;
+    int retention = 100;
+    java.util.function.Consumer<ReadReport> listener;
+    private ReadReport last;
+
+    public static RowBind<RowView> raw(Path file) { return new RowBind<>(file,RowView.class); }
+    public RowBind<T> cancellationCheck(Runnable callback) { check = Objects.requireNonNull(callback); return this; }
+    public RowBind<T> limits(ReadLimits value) { limits = Objects.requireNonNull(value); return this; }
+    public RowBind<T> sharedStrings(Storage mode, long bytes) {
+        if (bytes < 0) throw new IllegalArgumentException("Negative budget");
+        storage = Objects.requireNonNull(mode);
+        budget = bytes;
+        return this;
+    }
+    public RowBind<T> normalizeUnicode(java.text.Normalizer.Form form) {
+        mapping.normalizeUnicode(form);
+        return this;
+    }
+    public RowBind<T> formulaPolicy(FormulaPolicy value) { formulas = Objects.requireNonNull(value); return this; }
+    public RowBind<T> errorPolicy(ErrorPolicy value) { policy = Objects.requireNonNull(value); return this; }
+    public RowBind<T> errorLimits(int retained, long failAt) {
+        if (retained < 0 || failAt < 0) throw new IllegalArgumentException("Invalid error limits");
+        retention = retained;
+        threshold = failAt;
+        return this;
+    }
+    public RowBind<T> progress(long rows, long milliseconds, java.util.function.Consumer<ReadReport> listener) {
+        if (rows < 1 || milliseconds < 1) throw new IllegalArgumentException("Invalid progress interval");
+        this.listener = Objects.requireNonNull(listener);
+        interval = rows;
+        millis = milliseconds;
+        return this;
+    }
+    public ReadReport report() { return last; }
+    private final boolean raw;
 
     private RowBind(Path file, Class<T> type) {
         this.file = Objects.requireNonNull(file, "file");
@@ -43,7 +86,8 @@ public final class RowBind<T> {
         else if (name.endsWith(".xlsx")) format = Format.XLSX;
         else if (name.endsWith(".xlsb")) format = Format.XLSB;
         else throw new IllegalArgumentException("Expected .xlsx, .xlsb or .csv: " + file);
-        mapping = new Mapping<>(type);
+        raw = type == RowView.class;
+        mapping = new Mapping<>(type,raw);
     }
 
     public static <T> RowBind<T> read(Path file, Class<T> type) {
@@ -52,7 +96,7 @@ public final class RowBind<T> {
 
     /** Opt in to valid cached Excel formula results. Never executes formulas. CSV is unaffected. */
     public RowBind<T> allowFormulas(boolean enabled) {
-        allowFormulas = enabled;
+        formulas = enabled ? FormulaPolicy.CACHED_VALUE : FormulaPolicy.REJECT;
         return this;
     }
 
@@ -248,7 +292,7 @@ public final class RowBind<T> {
     public List<T> read(long n) throws IOException {
         if (n < 0) throw new IllegalArgumentException("Negative row count");
         List<T> result = new ArrayList<>();
-        scan(Math.min(limit, n), result::add);
+        scan(Math.min(limit, n), row -> result.add(owned(row)));
         return result;
     }
 
@@ -265,34 +309,68 @@ public final class RowBind<T> {
     public long forEachBatch(int size, Predicate<? super List<T>> action) throws IOException {
         if (size < 1) throw new IllegalArgumentException("Batch size must be positive");
         Objects.requireNonNull(action);
-        class Batches implements Predicate<T> {
-            List<T> rows;
-            public boolean test(T row) {
-                if (rows == null) rows = new ArrayList<>(Math.min(size, 8192));
-                rows.add(row);
-                if (rows.size() < size) return true;
-                List<T> full = rows;
-                rows = null;
-                return action.test(full);
+        try (RowCursor<T> cursor = cursor()) {
+            try {
+                List<T> batch = new ArrayList<>(Math.min(size,8192));
+                while (cursor.advance(false)) {
+                    batch.add(owned(cursor.get()));
+                    if (batch.size() == size) {
+                        if (!deliver(cursor,batch,action)) {
+                            cursor.completeBatch(false);
+                            return cursor.scan.accepted;
+                        }
+                        batch = new ArrayList<>(Math.min(size,8192));
+                    }
+                }
+                cursor.completeBatch(batch.isEmpty() || deliver(cursor,batch,action));
+            } catch (RuntimeException | Error e) {
+                cursor.fail(e);
+                throw e;
             }
+            return cursor.scan.accepted;
         }
-        Batches batches = new Batches();
-        long count = scan(limit, batches);
-        if (batches.rows != null) action.test(batches.rows);
-        return count;
     }
 
-    private long scan(long maximum, Predicate<? super T> action) throws IOException {
+    private boolean deliver(RowCursor<T> cursor, List<T> batch, Predicate<? super List<T>> action) {
+        cursor.scan.checkpoint();
+        boolean more = action.test(batch);
+        cursor.scan.checkpoint();
+        return more;
+    }
+
+    @SuppressWarnings("unchecked")
+    private T owned(T row) { return raw ? (T)((RowView)row).snapshot() : row; }
+
+    public RowCursor<T> cursor() throws IOException { return open(limit); }
+
+    private RowCursor<T> open(long maximum) throws IOException {
         if (reading) throw new IllegalStateException("Recursive read on the same reader");
-        if (maximum == 0) return 0;
-        RowScan<T> scan = new RowScan<>(mapping, headerRow, format != Format.CSV, maximum, action);
         reading = true;
+        last = null;
+        RowScan<T> scan = new RowScan<>(this,raw ? null : mapping,headerRow,format != Format.CSV);
         try {
-            if (format == Format.CSV) Csv.read(file, charset, scan);
-            else Excel.read(file, format == Format.XLSB, sheetIndex, sheetName, allowFormulas, scan);
-            return scan.delivered();
-        } finally {
+            scan.checkpoint();
+            RowSource source = maximum == 0 ? null : format == Format.CSV
+                ? new Csv(file,charset,scan) : Excel.open(file,format==Format.XLSB,sheetIndex,sheetName,scan);
+            return new RowCursor<>(scan,source,maximum,report -> { last=report; reading=false; });
+        } catch (IOException | RuntimeException | Error e) {
             reading = false;
+            if (scan.cancelled != null) throw scan.cancelled;
+            throw e;
+        }
+    }
+    private long scan(long maximum, Predicate<? super T> action) throws IOException {
+        try (RowCursor<T> cursor = open(maximum)) {
+            while (cursor.next()) {
+                boolean more;
+                try { more = action.test(cursor.get()); }
+                catch (RuntimeException | Error ex) { cursor.fail(ex); throw ex; }
+                if (!more) {
+                    cursor.finish(ReadReport.Reason.CALLBACK_STOP);
+                    break;
+                }
+            }
+            return cursor.scan.accepted;
         }
     }
 }

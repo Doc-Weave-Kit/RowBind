@@ -5,7 +5,6 @@ import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
@@ -13,6 +12,7 @@ import javax.xml.stream.XMLStreamReader;
 
 /** One streaming cursor per open package part. */
 final class Xml implements Closeable {
+    private final int limit;
     private final InputStream input;
     private final XMLStreamReader reader;
 
@@ -26,7 +26,8 @@ final class Xml implements Closeable {
         return factory;
     }
 
-    Xml(ZipFile zip, String path, XMLInputFactory factory) throws IOException, XMLStreamException {
+    Xml(PackageInput zip, String path, XMLInputFactory factory) throws IOException, XMLStreamException {
+        limit = zip.scan.limits.cellChars;
         ZipEntry entry = zip.getEntry(path);
         if (entry == null) throw new IOException("Missing XLSX part: " + path);
         input = new BufferedInputStream(zip.getInputStream(entry), 32768);
@@ -88,6 +89,8 @@ final class Xml implements Closeable {
                 case XMLStreamConstants.CDATA:
                 case XMLStreamConstants.SPACE:
                 case XMLStreamConstants.ENTITY_REFERENCE:
+                    if (reader.getTextLength() > limit - (joined != null ? joined.length() : first == null ? 0 : first.length()))
+                        throw new XMLStreamException("Cell limit exceeded");
                     if (first == null) first = reader.getText();
                     else {
                         if (joined == null) joined = new StringBuilder(first);
@@ -109,7 +112,7 @@ final class Xml implements Closeable {
         boolean inText = start("v");
         boolean phonetic = false;
         boolean content = false;
-        int depth = 1;
+        int depth = 1, remaining = limit;
         while (depth != 0) {
             int event = reader.next();
             if (event == XMLStreamConstants.START_ELEMENT) {
@@ -122,6 +125,7 @@ final class Xml implements Closeable {
                 if (end("t")) inText = false;
             } else if (inText && (event == XMLStreamConstants.CHARACTERS
                     || event == XMLStreamConstants.CDATA || event == XMLStreamConstants.SPACE)) {
+                if ((remaining -= reader.getTextLength()) < 0) throw new XMLStreamException("Cell limit exceeded");
                 content |= reader.getTextLength() != 0;
             }
         }
@@ -141,6 +145,7 @@ final class Xml implements Closeable {
                 if (first == null) first = run;
                 else {
                     if (joined == null) joined = new StringBuilder(first);
+                    if (run.length() > limit - joined.length()) throw new XMLStreamException("Cell limit exceeded");
                     joined.append(run);
                 }
             }

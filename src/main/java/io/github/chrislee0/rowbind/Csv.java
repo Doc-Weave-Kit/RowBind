@@ -7,7 +7,7 @@ import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-final class Csv {
+final class Csv implements RowSource {
     private enum State { START, TEXT, QUOTED, AFTER_QUOTE }
 
     private final RowScan<?> sink;
@@ -17,23 +17,28 @@ final class Csv {
     private int column;
     private boolean afterCR;
 
-    private Csv(RowScan<?> sink) {
+    private final Reader in;
+    private final char[] buffer = new char[32768];
+    private int i, n, length;
+    private long recordLength;
+    private boolean first = true, eof;
+    Csv(Path file, Charset charset, RowScan<?> sink) throws IOException {
         this.sink = sink;
+        this.in = new InputStreamReader(Files.newInputStream(file), charset.newDecoder());
     }
+    @Override public void close() throws IOException { in.close(); }
 
-    static void read(Path file, Charset charset, RowScan<?> sink) throws IOException {
-        try (Reader in = new InputStreamReader(Files.newInputStream(file), charset.newDecoder())) {
-            new Csv(sink).parse(in);
-        }
-    }
-
-    private void parse(Reader in) throws IOException {
-        char[] buffer = new char[32768];
-        boolean first = true;
-        int n;
-        while ((n = in.read(buffer)) != -1) {
-            int i = first && buffer[0] == '\ufeff' ? 1 : 0;
-            first = false;
+    @Override public long next(RowScan<?> scan) throws IOException {
+        if (eof) return -1;
+        while (true) {
+            if (i == n) {
+                sink.checkpoint();
+                n = in.read(buffer);
+                if (n < 0) break;
+                if (n == 0) throw error("Reader made no progress");
+                i = first && buffer[0] == '\ufeff' ? 1 : 0;
+                first = false;
+            }
             while (i < n) {
                 if (afterCR) {
                     afterCR = false;
@@ -49,9 +54,10 @@ final class Csv {
                     if (i > start) {
                         if (i < n && buffer[i] != '"' && state == State.START) {
                             // Common case: a complete unquoted field, no intermediate copy.
+                            count(i-start);
                             if (sink.wants(column)) sink.put(column, new String(buffer, start, i - start));
                             else sink.markNonempty();
-                            if (!delimiter(buffer[i++])) return;
+                            if (delimiter(buffer[i++])) return record++;
                             continue;
                         }
                         append(buffer, start, i);
@@ -72,6 +78,7 @@ final class Csv {
                 if (c == '"') {
                     if (state == State.TEXT) throw error("Quote in unquoted field");
                     if (state == State.AFTER_QUOTE) {
+                        count(1);
                         if (sink.wants(column)) field.append('"');
                         else sink.markNonempty();
                     }
@@ -79,37 +86,49 @@ final class Csv {
                 } else {
                     if (c != ',' && c != '\r' && c != '\n') throw error("Text after closing quote");
                     finishField();
-                    if (!delimiter(c)) return;
+                    if (delimiter(c)) return record++;
                 }
             }
         }
+        eof = true;
         if (state == State.QUOTED) throw error("Unclosed quote");
         if (state != State.START || column != 0) {
             finishField();
-            sink.end(record, false);
+            return record++;
         }
+        return -1;
     }
 
-    private void append(char[] buffer, int start, int end) {
+    private void count(int chars) throws IOException {
+        if (chars > sink.limits.cellChars - length) throw error("Cell limit exceeded");
+        length += chars;
+        if ((recordLength += chars) > sink.limits.recordBytes) throw error("Record limit exceeded");
+    }
+
+    private void append(char[] buffer, int start, int end) throws IOException {
+        count(end-start);
         if (start == end) return;
         if (sink.wants(column)) field.append(buffer, start, end - start);
         else sink.markNonempty();
     }
 
-    private void finishField() {
+    private void finishField() throws IOException {
         if (sink.wants(column)) sink.put(column, field.toString());
         field.setLength(0);
     }
 
-    private boolean delimiter(char c) {
+    private boolean delimiter(char c) throws IOException {
+        length = 0;
         state = State.START;
         if (c == ',') {
-            column++;
-            return true;
+            if (++column >= sink.limits.columns) throw error("Column limit exceeded");
+            if ((column & 63) == 0) sink.checkpoint();
+            return false;
         }
         column = 0;
         afterCR = c == '\r';
-        return sink.end(record++, false);
+        recordLength = 0;
+        return true;
     }
 
     private IOException error(String message) {

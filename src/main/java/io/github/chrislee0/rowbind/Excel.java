@@ -5,13 +5,12 @@ import java.net.URI;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.zip.ZipFile;
 import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamException;
 
 /** Shared OPC package traversal, worksheet selection and formula policy. */
-abstract class Excel {
-    final ZipFile zip;
+abstract class Excel implements RowSource {
+    final PackageInput zip;
     final XMLInputFactory factory = Xml.factory();
     private final Map<String, String> worksheets = new HashMap<>();
     private String strings;
@@ -20,36 +19,52 @@ abstract class Excel {
     private String selected;
     private String sheetName;
     boolean date1904;
-    private boolean allowFormulas;
+    SharedStrings table;
+    java.io.Closeable part;
+    RowBind.FormulaPolicy formulas;
 
-    Excel(ZipFile zip) {
+    Excel(PackageInput zip) {
         this.zip = zip;
     }
 
-    static void read(Path path, boolean binary, int index, String name, boolean allowFormulas, RowScan<?> sink)
-            throws IOException {
-        try (ZipFile zip = new ZipFile(path.toFile())) {
+    static Excel open(Path path, boolean binary, int index, String name, RowScan<?> sink) throws IOException {
+        PackageInput zip = new PackageInput(path,sink);
+        try {
+            if (zip.size() > sink.limits.entries) throw new IOException("ZIP entry limit exceeded");
             Excel book = binary ? new Xlsb(zip) : new Xlsx(zip);
             book.wanted = index;
             book.wantedName = name;
-            book.allowFormulas = allowFormulas;
+            book.formulas = sink.formulas;
             String workbook = book.workbookPath();
             book.relationships(workbook);
             book.select(workbook);
-            if (book.selected == null) {
+            if (book.selected == null)
                 throw new IllegalArgumentException("Worksheet not found: " + (name == null ? index : name));
-            }
-            try (SharedStrings table = new SharedStrings(zip, book.strings, book.factory, binary)) {
-                book.rows(book.selected, table, sink);
-            }
-        } catch (XMLStreamException e) {
-            throw new IOException("Invalid XML in " + path + ": " + e.getMessage(), e);
+            sink.sheet = book.sheetName;
+            sink.date1904 = book.date1904;
+            book.table = new SharedStrings(zip,book.strings,book.factory,binary);
+            book.init(book.selected);
+            return book;
+        } catch (IOException | RuntimeException | Error | XMLStreamException failure) {
+            try { zip.close(); } catch (IOException e) { failure.addSuppressed(e); }
+            if (failure instanceof XMLStreamException) throw new IOException("Invalid XML in "+path+": "+failure.getMessage(),failure);
+            if (failure instanceof IOException) throw (IOException)failure;
+            if (failure instanceof RuntimeException) throw (RuntimeException)failure;
+            throw (Error)failure;
         }
     }
 
+    @Override public void close() throws IOException {
+        try (PackageInput archive = zip; SharedStrings strings = table; java.io.Closeable worksheet = part) {
+            // Close in reverse ownership order, suppressing subsequent failures.
+        }
+    }
+
+    abstract void init(String path) throws IOException, XMLStreamException;
+
     abstract void select(String workbook) throws IOException, XMLStreamException;
 
-    abstract void rows(String path, SharedStrings table, RowScan<?> sink) throws IOException, XMLStreamException;
+
 
     final boolean selectSheet(String id, String name) {
         String part = worksheets.get(id);
@@ -61,7 +76,7 @@ abstract class Excel {
     }
 
     final void checkFormula(long row, int column) throws IOException {
-        if (!allowFormulas) throw formulaError(row, column, "disabled; use allowFormulas(true) to read cached results");
+        if (formulas == RowBind.FormulaPolicy.REJECT) throw formulaError(row, column, "disabled; use formulaPolicy(CACHED_VALUE) to read cached results");
     }
 
     final IOException formulaError(long row, int column, String reason) {

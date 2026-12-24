@@ -5,19 +5,20 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 
 /** Streaming MS-XLSB record cursor. No allocation based on the size of an unknown record. */
 final class Biff implements Closeable {
     private final InputStream input;
     private final byte[] buffer = new byte[32768];
     private char[] text = new char[128];
+    private final ReadLimits limits;
     private int pos;
     private int end;
     private int remaining;
     private int type;
 
-    Biff(ZipFile zip, String path) throws IOException {
+    Biff(PackageInput zip, String path) throws IOException {
+        limits = zip.scan.limits;
         ZipEntry entry = zip.getEntry(path);
         if (entry == null) throw new IOException("Missing XLSB part: " + path);
         input = zip.getInputStream(entry);
@@ -29,6 +30,7 @@ final class Biff implements Closeable {
         if (pos == end && !fill()) return -1;
         type = varint(2);
         remaining = varint(4);
+        if (remaining > limits.recordBytes) throw new IOException("XLSB record limit exceeded");
         return type;
     }
 
@@ -89,7 +91,7 @@ final class Biff implements Closeable {
     }
 
     private int stringBytes(int chars) throws IOException {
-        if (chars < 0 || chars > 65535) throw new IOException("Invalid XLSB string length " + chars);
+        if (chars < 0 || chars > 65535 || chars > limits.cellChars) throw new IOException("Invalid XLSB string length " + chars);
         return chars * 2;
     }
 
