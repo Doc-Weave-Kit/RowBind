@@ -195,6 +195,7 @@ final class Mapping<T> {
         final int slot;
         final Values.Decoder decoder;
         final Function<String, String> converter;
+        final int integralKind;
 
         Column(Field field, int index, int slot, DateTimeFormatter format, Function<String, String> converter) {
             this.field = field;
@@ -203,6 +204,36 @@ final class Mapping<T> {
             this.converter = converter;
             field.setAccessible(true);
             decoder = Values.decoder(field.getType(), format);
+            Class<?> type = field.getType();
+            integralKind = converter != null || format != null ? 0
+                    : type == long.class ? 1 : type == Long.class ? 2
+                    : type == int.class ? 3 : type == Integer.class ? 4
+                    : type == short.class ? 5 : type == Short.class ? 6
+                    : type == byte.class ? 7 : type == Byte.class ? 8 : 0;
+        }
+
+        // Out-of-range values take the existing decoder/error path.
+        boolean assignIntegral(Object target, long value) throws IllegalAccessException {
+            switch (integralKind) {
+                case 1: field.setLong(target, value); return true;
+                case 2: field.set(target, Long.valueOf(value)); return true;
+                case 3: case 4:
+                    if (value < Integer.MIN_VALUE || value > Integer.MAX_VALUE) return false;
+                    if (integralKind == 3) field.setInt(target, (int)value);
+                    else field.set(target, Integer.valueOf((int)value));
+                    return true;
+                case 5: case 6:
+                    if (value < Short.MIN_VALUE || value > Short.MAX_VALUE) return false;
+                    if (integralKind == 5) field.setShort(target, (short)value);
+                    else field.set(target, Short.valueOf((short)value));
+                    return true;
+                case 7: case 8:
+                    if (value < Byte.MIN_VALUE || value > Byte.MAX_VALUE) return false;
+                    if (integralKind == 7) field.setByte(target, (byte)value);
+                    else field.set(target, Byte.valueOf((byte)value));
+                    return true;
+                default: return false;
+            }
         }
     }
 
@@ -211,12 +242,17 @@ final class Mapping<T> {
         private final Column[] columns;
         private final int[] slots;
         private final int width;
+        private final boolean[] integral;
 
         Plan(Constructor<T> constructor, List<Column> columns, int[] slots, int width) {
             this.slots = slots;
             this.width = width;
             this.constructor = constructor;
             this.columns = columns.toArray(new Column[0]);
+            integral = new boolean[width];
+            Arrays.fill(integral, true);
+            integral[0] = false;
+            for (Column column : this.columns) if (column.integralKind == 0) integral[column.slot] = false;
         }
 
         int slot(int index) {
@@ -227,7 +263,9 @@ final class Mapping<T> {
             return width;
         }
 
-        T bind(long row, String[] values, boolean excel, boolean date1904, RowScan<?> scan) {
+        boolean acceptsIntegral(int slot) { return integral[slot]; }
+
+        T bind(long row, String[] values, long[] integers, boolean excel, boolean date1904, RowScan<?> scan) {
             T result;
             try {
                 result = constructor.newInstance();
@@ -238,8 +276,13 @@ final class Mapping<T> {
             for (Column column : columns) {
                 if ((++index & 63) == 0) scan.checkpoint();
                 String value = values[column.slot];
-                if (value == null) continue;
+                long integer = integers == null ? Long.MIN_VALUE : integers[column.slot];
+                if (value == null && integer == Long.MIN_VALUE) continue;
                 try {
+                    if (integer != Long.MIN_VALUE) {
+                        if (column.assignIntegral(result, integer)) continue;
+                        value = Long.toString(integer);
+                    }
                     if (column.converter != null) {
                         value = column.converter.apply(value);
                         if (value == null || value.isEmpty()) continue;
@@ -248,7 +291,8 @@ final class Mapping<T> {
                 } catch (IllegalAccessException e) {
                     throw new IllegalStateException(e);
                 } catch (RuntimeException e) {
-                    scan.error(row,column.index,column.field.getName(),values[column.slot],e);
+                    scan.error(row,column.index,column.field.getName(),integer == Long.MIN_VALUE
+                            ? values[column.slot] : Long.toString(integer),e);
                     switch (scan.policy) {
                         case COLLECT: case SKIP_ROW: return null;
                         case USE_NULL:
