@@ -42,6 +42,9 @@ public final class StringStore implements Closeable {
         data.append(bytes);
     }
 
+    /** Logical payload and offset bytes, including buffered writes. */
+    public long logicalBytes() { return data.size + index.size; }
+
     public String get(int id) throws IOException {
         record.clear();
         index.read((long) id * RECORD_BYTES, record);
