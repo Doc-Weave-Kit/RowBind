@@ -48,6 +48,10 @@ public final class RowCursor<T> implements Closeable {
             if (scan.cancelled != null) throw scan.cancelled;
             throw failure;
         } catch (IOException | RuntimeException | Error e) {
+            if (scan.cancelled != null && scan.cancelled != e) {
+                fail(scan.cancelled);
+                throw scan.cancelled;
+            }
             fail(e);
             throw e;
         }
