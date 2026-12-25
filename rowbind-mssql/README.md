@@ -1,6 +1,6 @@
 # RowBind SQL Server adapter
 
-From the repository root, run `mvn clean install` then `mvn -f rowbind-mssql/pom.xml clean install`. Add `io.github.doc-weave-kit:rowbind-mssql:0.1.0-SNAPSHOT` alongside the existing core dependency. This independent build has a test-only dependency on core and a compile dependency on Microsoft JDBC 13.6.2.jre8. To test another driver, add `-Dmssql.version=12.8.1.jre8` to the adapter build. Align the driver's version in the application too. No URL switch is required for explicit bulk copy.
+From the repository root, run `mvn clean install` then `mvn -f rowbind-mssql/pom.xml clean install`. Applications using Bulk Copy can depend on `io.github.doc-weave-kit:rowbind-mssql:0.1.0-SNAPSHOT` alone. It brings in core and Microsoft JDBC 13.6.2.jre8. Ordinary readers use only `rowbind`, which has no dependency on this artifact or the driver. To test another driver, add `-Dmssql.version=12.8.1.jre8` to the adapter build. Align the driver's version in the application too. No URL switch is required for explicit bulk copy.
 
 ## External transaction
 

@@ -16,7 +16,6 @@
       <groupId>io.github.doc-weave-kit</groupId>
       <artifactId>rowbind</artifactId>
       <version>${project.version}</version>
-      <scope>test</scope>
     </dependency>
   </dependencies>
   <properties>
