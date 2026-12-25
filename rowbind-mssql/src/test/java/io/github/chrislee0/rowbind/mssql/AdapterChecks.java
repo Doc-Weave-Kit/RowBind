@@ -59,9 +59,25 @@ public final class AdapterChecks {
         try { broken.next(); throw new AssertionError(); }
         catch (RuntimeException e) { check(e == stop); }
         expect(IllegalStateException.class,broken::getRowData);
+        cachedMetadata();
         SqlServerChecks.offlineWindows();
         System.out.println(checks + " adapter checks passed");
         SqlServerChecks.run();
+    }
+
+    private static void cachedMetadata() {
+        BulkSchema schema = new BulkSchema(Arrays.asList(varchar("name",4,StandardCharsets.UTF_8)));
+        List<Object[]> input = Arrays.asList(new Object[]{"🌟"},new Object[]{null},new Object[]{"字a"},
+                new Object[]{"abcd"},new Object[]{""},new Object[]{"字ab"});
+        IteratorBulkData a = new IteratorBulkData(input.iterator(),schema,6);
+        IteratorBulkData b = new IteratorBulkData(input.iterator(),schema,1);
+        check(a.getColumnOrdinals() == b.getColumnOrdinals());
+        check(a.getColumnName(1) == b.getColumnName(1));
+        check(a.next() && b.next() && !b.next());
+        for (int i=1; i<5; i++) check(a.next() && a.getRowData() == input.get(i));
+        expect(IllegalArgumentException.class,a::next);
+        expect(IllegalStateException.class,a::getRowData);
+        reject(varchar("bad",4,StandardCharsets.UTF_8),"\uD800");
     }
 
     private static void reject(BulkColumn column,Object... values) {

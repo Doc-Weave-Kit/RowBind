@@ -1,7 +1,10 @@
 package io.github.chrislee0.rowbind.mssql;
 
 import java.math.BigDecimal;
+import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
+import java.nio.charset.CharsetEncoder;
+import java.nio.charset.CoderResult;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
 import java.sql.Date;
@@ -15,7 +18,7 @@ public final class BulkColumn {
     final String name;
     final int type, precision, scale;
     private final Class<?> valueClass;
-    private final Charset charset;
+    final Charset charset;
 
     private BulkColumn(String name, int type, int precision, int scale, Class<?> valueClass, Charset charset) {
         if (name == null || name.trim().isEmpty()) throw new IllegalArgumentException("Missing column name");
@@ -75,8 +78,30 @@ public final class BulkColumn {
         return new BulkColumn(name,Types.VARBINARY,bytes,0,byte[].class,null);
     }
 
-    void validate(Object value, long row) {
-        if (value == null) return;
+    static final class TextBuffer {
+        private final CharsetEncoder encoder;
+        private final CharBuffer chars;
+        private final ByteBuffer bytes;
+
+        TextBuffer(BulkColumn column) {
+            encoder = column.charset.newEncoder();
+            chars = CharBuffer.allocate(column.precision);
+            bytes = ByteBuffer.allocate(column.precision);
+        }
+
+        boolean fits(String text) throws CharacterCodingException {
+            if (text.length() > chars.capacity()) return false;
+            chars.clear();
+            chars.put(text).flip();
+            bytes.clear();
+            CoderResult result = encoder.reset().encode(chars,bytes,true);
+            if (result.isUnderflow()) result = encoder.flush(bytes);
+            if (result.isError()) result.throwException();
+            return !result.isOverflow();
+        }
+    }
+
+    void validate(Object value, long row, TextBuffer buffer) {
         if (!valueClass.isInstance(value))
             throw invalid(row,"expected " + valueClass.getSimpleName());
         switch (type) {
@@ -84,10 +109,8 @@ public final class BulkColumn {
                 if (((String)value).length() > precision) throw invalid(row,"too many UTF-16 units");
                 break;
             case Types.VARCHAR:
-                String text = (String)value;
-                if (text.length() > precision) throw invalid(row,"too many bytes");
                 try {
-                    if (charset.newEncoder().encode(CharBuffer.wrap(text)).remaining() > precision)
+                    if (!buffer.fits((String)value))
                         throw invalid(row,"too many bytes");
                 } catch (CharacterCodingException e) {
                     throw new IllegalArgumentException("Output row " + row + ", column " + name + ": unencodable text",e);

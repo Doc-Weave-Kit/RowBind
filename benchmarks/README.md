@@ -68,3 +68,23 @@ StreamingBenchmark uses one distinct 800,000-row CSV per worker, two fresh outpu
 | 4 | Cursor | 2,957,995 | 479.0 | 2.09 | 172 | 115 |
 
 Median split plus validation worker time for batches was 100.7, 421.7 and 1,801.7 ms respectively, summed across workers. Cursor iteration interleaves parsing and splitting, so its zero batch timer is inapplicable. The cursor reduced retained heap in these trials. Throughput was slightly lower for two workers. File creation is excluded. No SQL save time, wait or rowgroup results were measured. Use the [opt-in adapter checks](../rowbind-mssql/README.md#verification) for those.
+
+## Bulk adapter hot path
+
+[BulkDataBenchmark.java](BulkDataBenchmark.java) calls next() and reads each array twice, checking identity and values. It uses an integer and a nullable text column including ASCII, Chinese and a surrogate pair. Under Zulu 8u452 with a 32 MiB fixed heap and Serial GC, each sample processed 500,000 rows. Medians of five trials after three warmups, with mssql-jdbc 13.6.2.jre8. The baseline was cab2a3a.
+
+| Type | Before ms | After ms | Before → after allocated B/row |
+|---|---:|---:|---:|
+| varchar(64), UTF-8 | 61.55 | 28.38 | 276.80 → 40.00 |
+| nvarchar(64) | 18.51 | 19.08 | 40.00 → 40.00 |
+
+The remaining allocation includes a fresh array and boxed ID from the producer. Timings exclude setup, file parsing, network and database work. The allocation drop is specific to encoded varchar validation. The nvarchar result shows no speedup.
+
+After installing core and building the adapter, set JDBC_JAR to the local driver JAR and run from the repository root on a HotSpot JDK.
+
+```sh
+mkdir -p target/bench
+CP="target/classes:rowbind-mssql/target/classes:$JDBC_JAR"
+javac -encoding UTF-8 -cp "$CP" -d target/bench benchmarks/BulkDataBenchmark.java
+java -Xms32m -Xmx32m -XX:+UseSerialGC -cp "target/bench:$CP" io.github.chrislee0.rowbind.mssql.BulkDataBenchmark
+```

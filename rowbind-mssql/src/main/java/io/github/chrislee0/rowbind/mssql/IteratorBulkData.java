@@ -3,9 +3,7 @@ package io.github.chrislee0.rowbind.mssql;
 import com.microsoft.sqlserver.jdbc.ISQLServerBulkData;
 import com.microsoft.sqlserver.jdbc.SQLServerBulkCopy;
 import java.sql.SQLException;
-import java.util.Collections;
 import java.util.Iterator;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -17,8 +15,8 @@ import java.util.Set;
 public final class IteratorBulkData implements ISQLServerBulkData {
     private static final long serialVersionUID = 1L;
     private final Iterator<Object[]> rows;
-    private final BulkColumn[] columns;
-    private final Set<Integer> ordinals;
+    private final BulkSchema schema;
+    private final BulkColumn.TextBuffer[] buffers;
     private final long limit;
     private Object[] current;
     private long count;
@@ -29,35 +27,25 @@ public final class IteratorBulkData implements ISQLServerBulkData {
     }
 
     public IteratorBulkData(Iterator<Object[]> rows, List<BulkColumn> columns, long maxOutputRows) {
+        this(rows,new BulkSchema(columns),maxOutputRows);
+    }
+
+    IteratorBulkData(Iterator<Object[]> rows, BulkSchema schema, long maxOutputRows) {
         this.rows = Objects.requireNonNull(rows,"rows");
         if (maxOutputRows < 1) throw new IllegalArgumentException("Expected positive output limit");
         limit = maxOutputRows;
-        this.columns = columns.toArray(new BulkColumn[0]);
-        if (this.columns.length == 0) throw new IllegalArgumentException("No columns");
-        Set<Integer> indexes = new LinkedHashSet<>();
-        Set<String> names = new LinkedHashSet<>();
-        for (int i = 0; i < this.columns.length; i++) {
-            if (!names.add(Objects.requireNonNull(this.columns[i],"column").name))
-                throw new IllegalArgumentException("Duplicate column name");
-            indexes.add(i+1);
-        }
-        ordinals = Collections.unmodifiableSet(indexes);
+        this.schema = schema;
+        buffers = schema.buffers();
     }
 
-    private BulkColumn column(int ordinal) {
-        if (ordinal < 1 || ordinal > columns.length)
-            throw new IllegalArgumentException("Invalid column ordinal " + ordinal);
-        return columns[ordinal-1];
-    }
-
-    @Override public Set<Integer> getColumnOrdinals() { return ordinals; }
-    @Override public String getColumnName(int ordinal) { return column(ordinal).name; }
-    @Override public int getColumnType(int ordinal) { return column(ordinal).type; }
-    @Override public int getPrecision(int ordinal) { return column(ordinal).precision; }
-    @Override public int getScale(int ordinal) { return column(ordinal).scale; }
+    @Override public Set<Integer> getColumnOrdinals() { return schema.ordinals; }
+    @Override public String getColumnName(int ordinal) { return schema.column(ordinal).name; }
+    @Override public int getColumnType(int ordinal) { return schema.column(ordinal).type; }
+    @Override public int getPrecision(int ordinal) { return schema.column(ordinal).precision; }
+    @Override public int getScale(int ordinal) { return schema.column(ordinal).scale; }
 
     public void addMappings(SQLServerBulkCopy bulk) throws SQLException {
-        for (int ordinal : ordinals) bulk.addColumnMapping(ordinal,getColumnName(ordinal));
+        for (int ordinal : schema.ordinals) bulk.addColumnMapping(ordinal,getColumnName(ordinal));
     }
 
     /** Rows handed to the driver in this window, independent of database commits. */
@@ -69,9 +57,7 @@ public final class IteratorBulkData implements ISQLServerBulkData {
         finished = true; // Do not resume a failed or exhausted window.
         if (count == limit || !rows.hasNext()) return false;
         Object[] row = rows.next();
-        if (row == null || row.length != columns.length)
-            throw new IllegalArgumentException("Output row " + (count+1) + ": expected " + columns.length + " columns");
-        for (int i = 0; i < columns.length; i++) columns[i].validate(row[i],count+1);
+        schema.validate(row,count+1,buffers);
         current = row;
         count++;
         finished = false;
