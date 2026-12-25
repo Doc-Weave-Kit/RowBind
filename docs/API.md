@@ -18,8 +18,8 @@ class Import {
                 if (stop.get()) throw new CancellationException();
             });
         try (RowCursor<RowView> rows = input.cursor()) {
-            while (rows.next()) {
-                RowView row = rows.get();
+            while (rows.hasNext()) {
+                RowView row = rows.next();
                 long id = row.longValue(0);
                 String name = row.text(1);
                 // Bind these values to the current database record here.
@@ -31,11 +31,26 @@ class Import {
 }
 ```
 
-For SQL Server Bulk Copy implement the driver's ISQLServerBulkData adapter in the application. Its next method advances the cursor. Its getRowData method reads the current row by zero-based index in the destination mapping order. Keep JDBC types, precision, scale, transaction boundaries, statement cancellation and driver exception conversion in the adapter. Close both cursor and bulk copy on failure.
+## Cursor, transformation and database writes
+
+The former boolean next()/get() pair is retired. cursor() returns a RowCursor implementing Iterator and AutoCloseable. Opening can throw IOException. Iteration and close wrap I/O errors in UncheckedIOException with the cause. Callback APIs retain checked IOException. Repeated hasNext() prefetches at most one row and can expire the previous RowView. Call snapshot() before lookahead if needed. After EOF hasNext() stays false and next() throws NoSuchElementException. Iterating after early close or failure raises IllegalStateException. Configuration changes during a scan fail fast.
+
+Each transform invokes its factory once and can filter, buffer or expand. Use try-with-resources on the outermost cursor. Do not interleave upstream and downstream consumption. AutoCloseable stages close downstream first on explicit close, with cleanup failures suppressed on the primary exception. Limit and report count source rows including lookahead. Cancellation checks cover consecutive derived outputs. Long-running user code must check independently.
+
+The [split example](../src/test/java/io/github/chrislee0/rowbind/RecordSplitIterator.java) preserves empty tokens. The optional [SQL Server adapter](../rowbind-mssql/README.md) borrows the iterator. Map zero-based array positions to one-based driver ordinals. Use a separate connection, cursor and bulk copy per worker. Windows limit output rows. The application owns commit and rollback independently of driver batches.
+
+```java
+try (RowCursor<Object[]> rows = RowBind.read(path, RecordSplitIterator.SourceRecord.class)
+        .cursor().transform(RecordSplitIterator::new)) {
+    IteratorBulkData data = new IteratorBulkData(rows, columns);
+    data.addMappings(bulk);
+    bulk.writeToServer(data);
+}
+```
 
 ## Lifetime and termination
 
-- `RowBind.read(path, Type.class)` and `RowBind.raw(path)` support cursor, forEach, forEachBatch, read(n) and readAll. A cursor starts before the first row. Call get only after next returned true. Closing is idempotent. Limit counts accepted nonempty rows. Callback false stops normally. A batch callback receives its own list, including the last partial batch.
+- `RowBind.read(path, Type.class)` and `RowBind.raw(path)` support cursor, forEach, forEachBatch, read(n) and readAll. A cursor starts before the first row. Call next() after hasNext() returns true. Closing is idempotent. Limit counts accepted nonempty rows. Callback false stops normally. A batch callback receives its own list, including the last partial batch.
 - Raw views expire at the next advance or close. Call `snapshot()` to retain one. Batches and materialized results already own raw snapshots. Beans are distinct. readAll consumes memory proportional to results unless limited.
 - RowView exposes headers, number, size, kind, text, longValue, decimal, booleanValue and dateTime. Physical row numbers are one-based. Cells are zero-based. A missing cell has no source value. Excel BLANK is present without a value. STRING may be empty. CSV fields are text. Bean mapping skips empty values and preserves existing field defaults. Fully empty records are skipped.
 - The single cancellation API is `cancellationCheck(Runnable)`. A caller decides whether to inspect interrupt state and which unchecked exception to throw. Checks run during input, row and wide-column processing, shared strings and batches. A thrown check escapes all row policies. A blocked read, application callback or JDBC call may delay shutdown. Use a separate supported unblock mechanism in the application.

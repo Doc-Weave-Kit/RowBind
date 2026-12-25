@@ -72,7 +72,23 @@ Every terminal operation reopens the file and starts at the beginning of the sel
 
 Here `process` and `save` are application methods returning boolean. Both callback APIs return the number of rows delivered, including the row or batch that stopped the scan. A stop prevents parsing subsequent records. Input buffers can already contain later bytes. To stop at an individual row, use `forEach`.
 
-### Excel worksheets
+## Streaming expansion and SQL Server Bulk Copy
+
+The [split example](src/test/java/io/github/chrislee0/rowbind/RecordSplitIterator.java) calculates common fields once per source row and emits a fresh array per ID. It creates one splitter for the file.
+
+```java
+try (RowCursor<Object[]> rows = RowBind.read(path, RecordSplitIterator.SourceRecord.class)
+        .limit(800000).cursor().transform(RecordSplitIterator::new)) {
+    while (rows.hasNext()) {
+        Object[] output = rows.next();
+        // Consume output here.
+    }
+}
+```
+
+Migrate boolean next() and get() to hasNext() and next(). Consume and close only the outermost cursor. The limit counts accepted source rows before transformation. Pass rows to the optional [rowbind-mssql](rowbind-mssql/README.md) adapter for database writes. Core requires no driver.
+
+## Excel worksheets
 
 ```java
 RowBind<User> book = RowBind.read(path, User.class);

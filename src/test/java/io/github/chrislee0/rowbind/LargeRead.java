@@ -34,6 +34,9 @@ public final class LargeRead {
             verify(book, excelRows);
             BinaryFixtures.workbook(binary, excelRows, false);
             verify(binary, excelRows);
+            expand(csv,n);
+            expand(book,excelRows);
+            expand(binary,excelRows);
             cancellation(csv, n);
             cancellation(book, excelRows);
             cancellation(binary, excelRows);
@@ -42,6 +45,36 @@ public final class LargeRead {
             Files.deleteIfExists(book);
             Files.deleteIfExists(binary);
         }
+    }
+
+    private static final class Twice implements java.util.Iterator<Item> {
+        private final java.util.Iterator<Item> source;
+        private Item pending;
+
+        Twice(java.util.Iterator<Item> source) { this.source = source; }
+        public boolean hasNext() { return pending != null || source.hasNext(); }
+        public Item next() {
+            if (pending == null) return pending = source.next();
+            Item item = pending;
+            pending = null;
+            return item;
+        }
+    }
+
+    private static void expand(Path file, int n) throws Exception {
+        long start = System.nanoTime();
+        long outputs = 0;
+        try (RowCursor<Item> rows = RowBind.read(file,Item.class).cursor().transform(Twice::new)) {
+            while (rows.hasNext()) {
+                Item row = rows.next();
+                if (row.id != outputs / 2 + 1 || !("名字-" + row.id).equals(row.name))
+                    throw new AssertionError(row.id);
+                outputs++;
+            }
+            if (rows.report().accepted != n || outputs != 2L*n) throw new AssertionError(outputs);
+        }
+        System.out.printf("%s: %,d cursor outputs in %.3f s%n",file.getFileName(),outputs,
+                (System.nanoTime()-start)/1e9);
     }
 
     private static void verify(Path file, int n) throws Exception {

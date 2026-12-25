@@ -49,27 +49,31 @@ public final class RowBind<T> {
     private ReadReport last;
 
     public static RowBind<RowView> raw(Path file) { return new RowBind<>(file,RowView.class); }
-    public RowBind<T> cancellationCheck(Runnable callback) { check = Objects.requireNonNull(callback); return this; }
-    public RowBind<T> limits(ReadLimits value) { limits = Objects.requireNonNull(value); return this; }
+    public RowBind<T> cancellationCheck(Runnable callback) { mutable(); check = Objects.requireNonNull(callback); return this; }
+    public RowBind<T> limits(ReadLimits value) { mutable(); limits = Objects.requireNonNull(value); return this; }
     public RowBind<T> sharedStrings(Storage mode, long bytes) {
+        mutable();
         if (bytes < 0) throw new IllegalArgumentException("Negative budget");
         storage = Objects.requireNonNull(mode);
         budget = bytes;
         return this;
     }
     public RowBind<T> normalizeUnicode(java.text.Normalizer.Form form) {
+        mutable();
         mapping.normalizeUnicode(form);
         return this;
     }
-    public RowBind<T> formulaPolicy(FormulaPolicy value) { formulas = Objects.requireNonNull(value); return this; }
-    public RowBind<T> errorPolicy(ErrorPolicy value) { policy = Objects.requireNonNull(value); return this; }
+    public RowBind<T> formulaPolicy(FormulaPolicy value) { mutable(); formulas = Objects.requireNonNull(value); return this; }
+    public RowBind<T> errorPolicy(ErrorPolicy value) { mutable(); policy = Objects.requireNonNull(value); return this; }
     public RowBind<T> errorLimits(int retained, long failAt) {
+        mutable();
         if (retained < 0 || failAt < 0) throw new IllegalArgumentException("Invalid error limits");
         retention = retained;
         threshold = failAt;
         return this;
     }
     public RowBind<T> progress(long rows, long milliseconds, java.util.function.Consumer<ReadReport> listener) {
+        mutable();
         if (rows < 1 || milliseconds < 1) throw new IllegalArgumentException("Invalid progress interval");
         this.listener = Objects.requireNonNull(listener);
         interval = rows;
@@ -96,12 +100,14 @@ public final class RowBind<T> {
 
     /** Opt in to valid cached Excel formula results. Never executes formulas. CSV is unaffected. */
     public RowBind<T> allowFormulas(boolean enabled) {
+        mutable();
         formulas = enabled ? FormulaPolicy.CACHED_VALUE : FormulaPolicy.REJECT;
         return this;
     }
 
     /** Select by zero-based worksheet index in workbook order. */
     public RowBind<T> sheet(int index) {
+        mutable();
         checkExcel();
         if (index < 0) throw new IllegalArgumentException("Negative sheet index");
         sheetIndex = index;
@@ -110,6 +116,7 @@ public final class RowBind<T> {
     }
 
     public RowBind<T> sheet(String name) {
+        mutable();
         checkExcel();
         sheetName = Objects.requireNonNull(name, "name");
         return this;
@@ -120,6 +127,7 @@ public final class RowBind<T> {
     }
 
     public RowBind<T> charset(Charset charset) {
+        mutable();
         if (format != Format.CSV) throw new IllegalStateException("charset applies only to CSV");
         this.charset = Objects.requireNonNull(charset, "charset");
         return this;
@@ -127,33 +135,39 @@ public final class RowBind<T> {
 
     /** One-based Excel row number or CSV logical record number. */
     public RowBind<T> headerRow(long number) {
+        mutable();
         if (number < 1) throw new IllegalArgumentException("headerRow must be positive");
         headerRow = number;
         return this;
     }
 
     public RowBind<T> caseSensitive(boolean enabled) {
+        mutable();
         mapping.caseSensitive(enabled);
         return this;
     }
 
     public RowBind<T> ignoreWhitespace(boolean enabled) {
+        mutable();
         mapping.ignoreWhitespace(enabled);
         return this;
     }
 
     public RowBind<T> prefix(boolean enabled) {
+        mutable();
         mapping.prefix(enabled);
         return this;
     }
 
     public RowBind<T> duplicates(Duplicate policy) {
+        mutable();
         mapping.duplicates(policy);
         return this;
     }
 
     /** Called with unmodified text and the actual header unless a field converter is set. */
     public RowBind<T> globalConverter(BiFunction<String, String, String> converter) {
+        mutable();
         mapping.globalConverter(Objects.requireNonNull(converter, "converter"));
         return this;
     }
@@ -167,23 +181,27 @@ public final class RowBind<T> {
 
     /** Match ordered, required headers. */
     public RowBind<T> map(String field, String... headers) {
+        mutable();
         mapping.add(field, null, false, headers, null, null);
         return this;
     }
 
     public RowBind<T> map(String field, Duplicate policy, String... headers) {
+        mutable();
         mapping.add(field, Objects.requireNonNull(policy, "policy"), false, headers, null, null);
         return this;
     }
 
     /** Convert raw text before type conversion. Omit headers to match the field name. */
     public RowBind<T> map(String field, Function<String, String> converter, String... headers) {
+        mutable();
         mapping.add(field, null, false, headers,
                 null, Objects.requireNonNull(converter, "converter"));
         return this;
     }
 
     public RowBind<T> map(String field, Duplicate policy, Function<String, String> converter, String... headers) {
+        mutable();
         mapping.add(field, Objects.requireNonNull(policy, "policy"), false, headers,
                 null, Objects.requireNonNull(converter, "converter"));
         return this;
@@ -191,12 +209,14 @@ public final class RowBind<T> {
 
     /** Parse date/time text after any global conversion. */
     public RowBind<T> map(String field, DateTimeFormatter format, String... headers) {
+        mutable();
         mapping.add(field, null, false, headers,
                 Objects.requireNonNull(format, "format"), null);
         return this;
     }
 
     public RowBind<T> map(String field, Duplicate policy, DateTimeFormatter format, String... headers) {
+        mutable();
         mapping.add(field, Objects.requireNonNull(policy, "policy"), false, headers,
                 Objects.requireNonNull(format, "format"), null);
         return this;
@@ -205,6 +225,7 @@ public final class RowBind<T> {
     /** Apply only the field converter, then parse the resulting date/time text. */
     public RowBind<T> map(String field, DateTimeFormatter format, Function<String, String> converter,
                           String... headers) {
+        mutable();
         mapping.add(field, null, false, headers,
                 Objects.requireNonNull(format, "format"), Objects.requireNonNull(converter, "converter"));
         return this;
@@ -212,6 +233,7 @@ public final class RowBind<T> {
 
     public RowBind<T> map(String field, Duplicate policy, DateTimeFormatter format,
                           Function<String, String> converter, String... headers) {
+        mutable();
         mapping.add(field, Objects.requireNonNull(policy, "policy"), false, headers,
                 Objects.requireNonNull(format, "format"), Objects.requireNonNull(converter, "converter"));
         return this;
@@ -219,17 +241,20 @@ public final class RowBind<T> {
 
     /** Match ordered, required prefixes. */
     public RowBind<T> mapPrefix(String field, String... prefixes) {
+        mutable();
         mapping.add(field, null, true, prefixes, null, null);
         return this;
     }
 
     public RowBind<T> mapPrefix(String field, Duplicate policy, String... prefixes) {
+        mutable();
         mapping.add(field, Objects.requireNonNull(policy, "policy"), true, prefixes, null, null);
         return this;
     }
 
     /** Convert raw text before type conversion. Omit prefixes to match the field name. */
     public RowBind<T> mapPrefix(String field, Function<String, String> converter, String... prefixes) {
+        mutable();
         mapping.add(field, null, true, prefixes,
                 null, Objects.requireNonNull(converter, "converter"));
         return this;
@@ -237,6 +262,7 @@ public final class RowBind<T> {
 
     public RowBind<T> mapPrefix(String field, Duplicate policy, Function<String, String> converter,
                                 String... prefixes) {
+        mutable();
         mapping.add(field, Objects.requireNonNull(policy, "policy"), true, prefixes,
                 null, Objects.requireNonNull(converter, "converter"));
         return this;
@@ -244,12 +270,14 @@ public final class RowBind<T> {
 
     /** Parse date/time text after any global conversion. */
     public RowBind<T> mapPrefix(String field, DateTimeFormatter format, String... prefixes) {
+        mutable();
         mapping.add(field, null, true, prefixes,
                 Objects.requireNonNull(format, "format"), null);
         return this;
     }
 
     public RowBind<T> mapPrefix(String field, Duplicate policy, DateTimeFormatter format, String... prefixes) {
+        mutable();
         mapping.add(field, Objects.requireNonNull(policy, "policy"), true, prefixes,
                 Objects.requireNonNull(format, "format"), null);
         return this;
@@ -258,6 +286,7 @@ public final class RowBind<T> {
     /** Apply only the field converter, then parse the resulting date/time text. */
     public RowBind<T> mapPrefix(String field, DateTimeFormatter format, Function<String, String> converter,
                                 String... prefixes) {
+        mutable();
         mapping.add(field, null, true, prefixes,
                 Objects.requireNonNull(format, "format"), Objects.requireNonNull(converter, "converter"));
         return this;
@@ -265,12 +294,14 @@ public final class RowBind<T> {
 
     public RowBind<T> mapPrefix(String field, Duplicate policy, DateTimeFormatter format,
                                 Function<String, String> converter, String... prefixes) {
+        mutable();
         mapping.add(field, Objects.requireNonNull(policy, "policy"), true, prefixes,
                 Objects.requireNonNull(format, "format"), Objects.requireNonNull(converter, "converter"));
         return this;
     }
 
     public RowBind<T> batchSize(int size) {
+        mutable();
         if (size < 1) throw new IllegalArgumentException("batchSize must be positive");
         batchSize = size;
         return this;
@@ -278,6 +309,7 @@ public final class RowBind<T> {
 
     /** Cap subsequent operations, excluding the header and blank records. */
     public RowBind<T> limit(long rows) {
+        mutable();
         if (rows < 0) throw new IllegalArgumentException("Negative row limit");
         limit = rows;
         return this;
@@ -309,7 +341,7 @@ public final class RowBind<T> {
     public long forEachBatch(int size, Predicate<? super List<T>> action) throws IOException {
         if (size < 1) throw new IllegalArgumentException("Batch size must be positive");
         Objects.requireNonNull(action);
-        try (RowCursor<T> cursor = cursor()) {
+        try (ScanSession<T> cursor = open(limit)) {
             try {
                 List<T> batch = new ArrayList<>(Math.min(size,8192));
                 while (cursor.advance(false)) {
@@ -331,7 +363,7 @@ public final class RowBind<T> {
         }
     }
 
-    private boolean deliver(RowCursor<T> cursor, List<T> batch, Predicate<? super List<T>> action) {
+    private boolean deliver(ScanSession<T> cursor, List<T> batch, Predicate<? super List<T>> action) {
         cursor.scan.checkpoint();
         boolean more = action.test(batch);
         cursor.scan.checkpoint();
@@ -341,9 +373,14 @@ public final class RowBind<T> {
     @SuppressWarnings("unchecked")
     private T owned(T row) { return raw ? (T)((RowView)row).snapshot() : row; }
 
-    public RowCursor<T> cursor() throws IOException { return open(limit); }
+    private void mutable() {
+        if (reading) throw new IllegalStateException("Cannot configure an active reader");
+    }
 
-    private RowCursor<T> open(long maximum) throws IOException {
+    /** Open a single-pass iterator. A raw view expires on the next lookahead or close. */
+    public RowCursor<T> cursor() throws IOException { return new RowCursor<>(open(limit)); }
+
+    private ScanSession<T> open(long maximum) throws IOException {
         if (reading) throw new IllegalStateException("Recursive read on the same reader");
         reading = true;
         last = null;
@@ -352,7 +389,7 @@ public final class RowBind<T> {
             scan.checkpoint();
             RowSource source = maximum == 0 ? null : format == Format.CSV
                 ? new Csv(file,charset,scan) : Excel.open(file,format==Format.XLSB,sheetIndex,sheetName,scan);
-            return new RowCursor<>(scan,source,maximum,report -> { last=report; reading=false; });
+            return new ScanSession<>(scan,source,maximum,report -> { last=report; reading=false; });
         } catch (IOException | RuntimeException | Error e) {
             reading = false;
             if (scan.cancelled != null) throw scan.cancelled;
@@ -360,8 +397,8 @@ public final class RowBind<T> {
         }
     }
     private long scan(long maximum, Predicate<? super T> action) throws IOException {
-        try (RowCursor<T> cursor = open(maximum)) {
-            while (cursor.next()) {
+        try (ScanSession<T> cursor = open(maximum)) {
+            while (cursor.advance(true)) {
                 boolean more;
                 try { more = action.test(cursor.get()); }
                 catch (RuntimeException | Error ex) { cursor.fail(ex); throw ex; }

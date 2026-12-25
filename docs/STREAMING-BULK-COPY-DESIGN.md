@@ -6,9 +6,20 @@
 
 - Numeric PR #2 was already present as squash 6411c3e. Verified the tree against 2370bc3, retained the commit ancestry and added REAL boundary coverage. Java 8 Maven and verify.sh passed 268 checks. The constrained heap run completed for all three formats.
 
+## Implementation progress
+
+1. **P0 cursor** implemented. CSV, StAX XLSX and BIFF12 XLSB already implement resumable RowSource.next through RowScan. Reused that engine. Configuration changes during a scan now fail fast. On Zulu JDK 8u452, sh verify.sh and mvn test (Ant runner) passed 330 checks each at 32 MiB including lookahead, EOF, limits, early close and deferred I/O failure.
+2. **P0 transform** implemented on cursor(). One factory per stage, source limit before expansion, cancellation on derived reads, reverse close with suppressed failures. See RecordSplitIterator in test sources. Zulu 8u452 sh verify.sh and mvn test passed 401 checks each at 32 MiB including filtered runs, empty tokens, once-per-source calculation, chained cleanup and cancellation.
+   - **API revision after P0** (breaking change authorized). One public RowCursor implements Iterator and AutoCloseable. Replace boolean next()/get() with hasNext()/next(). Removed the interim rows()/RowIterator bridge. ScanSession retains checked I/O for callbacks. Repeated sh verify.sh and Maven test phase on Java 8, both passed 401 checks.
+3. **P1 adapter** implemented as the independent [rowbind-mssql](../rowbind-mssql/README.md) Maven artifact. Core mvn test passed 401 checks. Inspected ISQLServerBulkData with javap and reviewed Microsoft driver code for temporal and string handling. On Zulu 8u452, mvn -f rowbind-mssql/pom.xml clean test -Dmssql.version=VERSION passed 53 offline checks each for 12.8.1.jre8, 13.2.1.jre8 and 13.6.2.jre8. Window limits count output rows. SQL Server and Liberty integration unverified.
+4. **P1 validation and guides** verified offline. Recovered the two previously local test changes. On Zulu 8u452, sh verify.sh 10000000 passed 401 checks and validated 20,000,000 CSV outputs and 2,097,150 outputs per Excel format under 32 MiB. StreamingBenchmark completed 1, 2 and 4 worker CSV runs at 800,000 source rows per worker. The merged sources passed 417 core checks under Zulu 8u452, including empty input, header-only files and numeric boundaries. The adapter passed 53 checks plus a split-window test on each of the three drivers. Updated both READMEs, API references and AI guides. See [results](../benchmarks/README.md) and [integration instructions](../rowbind-mssql/README.md#verification).
+5. **Unverified** SQL Server tests explicitly skipped (ROWBIND_SQLSERVER_TEST_URL unset). No claims about wire compatibility, throughput, waits, rowgroups, database cancellation, transactions or Liberty.
+
+The sections below retain the original design requirements and illustrative signatures.
+
 ## Goal and constraints
 
-Enable large CSV, XLSX and XLSB imports into SQL Server (including clustered columnstore indexes, CCI) with bounded Java heap usage. Support arbitrary stateful row transformations (zero, one or many output rows per source row) without requiring an intermediate List or a new child iterator per source row. Preserve Java 8 compatibility and zero third-party dependencies in RowBind core. MSSQL integration must be optional and isolated. Preserve existing public API and behavior.
+Enable large CSV, XLSX and XLSB imports into SQL Server (including clustered columnstore indexes, CCI) with bounded Java heap usage. Support arbitrary stateful row transformations (zero, one or many output rows per source row) without requiring an intermediate List or a new child iterator per source row. Preserve Java 8 compatibility and zero third-party dependencies in RowBind core. MSSQL integration must be optional and isolated. Keep callback semantics. The cursor migration above supersedes the original compatibility constraint.
 
 Representative workload: large files up to 800,000 source rows each, expensive independent per-row matching/calculation, sometimes multiple output rows per source row. Use synthetic data only in repository examples; no production data or credentials.
 
@@ -23,12 +34,13 @@ Representative workload: large files up to 800,000 source rows each, expensive i
 
 ## P0 — Iterator-to-iterator transform
 
-Proposed API:
+Public API (abbreviated):
 
-    public interface RowCursor<T> extends Iterator<T>, AutoCloseable {
-        <R> RowCursor<R> transform(
+    public final class RowCursor<T> implements Iterator<T>, AutoCloseable {
+        public <R> RowCursor<R> transform(
             Function<? super Iterator<T>, ? extends Iterator<R>> transformer);
-        @Override void close();
+        public ReadReport report();
+        @Override public void close();
     }
 
     try (RowCursor<Object[]> rows = RowBind.read(path, SourceRecord.class)
@@ -137,6 +149,6 @@ This example commits one file as an external transaction; do not confuse batch s
 - Update English README, Chinese README, API and AI guide with cursor ownership, transform example and optional adapter usage. Keep existing examples working.
 - Implement in phases: core cursor; transform; optional adapter; tests/docs. Commit each verified phase separately; record outstanding items and test results here before stopping. Do not mark completed without evidence.
 
-## Work handoff
+## Original work handoff
 
 Read this document and inspect the current code before editing. Implement P0 first, then P1. Avoid unrelated refactors. Retain Java 8 and existing core artifact compatibility. Report actual changes, test commands/results, integration limitations and commit IDs.

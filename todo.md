@@ -2,17 +2,12 @@
 
 Original plan and baseline [757b5f5](https://github.com/Doc-Weave-Kit/RowBind/commit/757b5f577f9111462deafd2528f9ea3e358876d3).
 
-## P0 — Branch reconciliation and cleanup (mandatory first task)
+## Branch reconciliation (2026-12-26)
 
-Do not start any other TODO implementation until this branch reconciliation is complete. Recheck remote refs, ancestry, diffs and open PRs before acting; the counts below are the snapshot from 2026-12-26, not assumptions about future state. Preserve all unique work and commit progress after every completed step.
-
-- [x] **1. Verify streaming components.** The tip of `refactor/streaming-java-components` (90ee27f, PR #1) is an ancestor of 2f57b3b with zero unique commits. No open PR depends on it. No rewrite needed.
-- [ ] **Remote branch deletion.** Delete only after rechecking ancestry and open PRs. The GitHub connector lacks branch deletion, Git push has no credentials and the browser is signed out. Retain verified refs until authenticated deletion is available.
-
-- [x] **2. Numeric reconciliation.** Reviewed the 18 commits through 2370bc3. The entire tree matched the prior squash 6411c3e on main, including CI, tests and docs. Recorded ancestry without duplicating implementation. Added REAL boundary tests. See [measurements](benchmarks/README.md). Remote deletion tracked above.
-
-- [ ] **3. Reconcile and finish `feat/streaming-bulk-copy`.** Inspect its existing commits and implementation before changing anything. Synchronize with the stabilized main, preserve valid work and follow [STREAMING-BULK-COPY-DESIGN.md](docs/STREAMING-BULK-COPY-DESIGN.md) in P0 then P1 order. Reuse the existing parser/cursor and lazy iterator transformations (including row expansion); avoid unnecessary intermediate collections and repeated conversions. Keep the SQL Server driver outside the dependency-free core. Run unit, regression, performance and memory tests, and real SQL Server integration tests when an environment exists. Explicitly mark unavailable integration tests as unverified, never passed. Merge verified work into main and remove the feature branch only after confirming all intended changes are preserved. Track any outstanding integration validation separately.
-- [ ] **4. Final acceptance and cleanup.** Confirm main contains all intended changes, Java 8 compatibility, dependency-free core, CSV/XLSX/XLSB regression coverage, large-file and numeric hot-path benchmarks, memory/resource and cancellation tests, and synchronized English/Chinese API and AI guidance documentation. Verify the remote branch list; target main only, but retain any branch with unresolved unique work or active dependencies and record the blocker. Update this TODO and design progress after every stage and commit immediately. Remove completed items only after verification; do not silently discard existing pending tasks. Then proceed with the remaining TODO items below.
+- [x] **Streaming components**. No new merge requested. Commit 90ee27f is already in main through PR #1 (9bfbef2). Its tree and that merge tree are identical.
+- [x] **Numeric binding**. All 18 commits through 2370bc3 matched squash 6411c3e. Merge 193240f preserved ancestry and added checks for REAL precision. See [measurements](benchmarks/README.md).
+- [x] **Bulk Copy**. Integrated five commits through 08610bb, including the recovered benchmark and large transform test. Preserved both design progress logs, the shared parser and Java 8 core without driver dependencies. See [implementation status](docs/STREAMING-BULK-COPY-DESIGN.md).
+- [x] **Local acceptance**. Both languages updated for README, API and AI guidance. Java 8 Maven and the 32 MiB regression passed 417 checks. The optional adapter passed its offline checks on all three tested driver versions. Live SQL and branch cleanup remain separate.
 
 ## Implemented
 
@@ -26,6 +21,9 @@ Do not start any other TODO implementation until this branch reconciliation is c
 
 ## Remaining
 
+- [ ] Remote cleanup remains separate. Keep the excluded streaming component branch. Recheck ancestry, incoming work and open PRs before any future deletions. The current GitHub connector cannot delete refs.
+- [ ] Run the [opt-in SQL Server suite](rowbind-mssql/README.md#verification) and verify Liberty pool and transaction behavior. Record actual waits, cancellation, throughput and CCI states. No test server configured.
+
 - [ ] Benchmark a bounded async pipeline with a real database before adding a public concurrency API. Keep synchronous consumption by default.
 - [ ] Evaluate further direct binary numeric binding where precision and existing conversion behavior are preserved (fractional values, other numeric targets and formulas still use text). Format readers stay package-private. Storage and conversion helpers use internal packages.
-- [ ] Run the new resource measurements; extend the hostile-input and high-cardinality matrix, including repeated-string workloads and actual filesystem allocation if needed. Validate a production SQL Server adapter separately. The dependency-free core contains no JDBC driver.
+- [ ] Extend the hostile-input and high-cardinality matrix, including repeated-string workloads and actual filesystem allocation if needed.

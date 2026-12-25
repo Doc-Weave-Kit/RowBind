@@ -72,6 +72,22 @@ class ImportUsers {
 
 表中的 `process` 和 `save` 是业务侧返回 boolean 的方法。两种回调接口均返回已交付的行数，包含触发停止的行或批次。停止后不再解析下一条记录，底层缓冲区可能已预读后续字节。如果需要在某条记录处停止，请用逐行回调。
 
+## 流式拆行与 SQL Server Bulk Copy
+
+[拆行示例](src/test/java/io/github/chrislee0/rowbind/RecordSplitIterator.java)逐行计算公共字段，再按 ID 输出独立数组。一个源文件只创建一个拆行迭代器。
+
+```java
+try (RowCursor<Object[]> rows = RowBind.read(path, RecordSplitIterator.SourceRecord.class)
+        .limit(800000).cursor().transform(RecordSplitIterator::new)) {
+    while (rows.hasNext()) {
+        Object[] output = rows.next();
+        // Consume output here.
+    }
+}
+```
+
+迁移旧游标时，把布尔 next() 和 get() 换成 hasNext() 和 next()。只消费和关闭最外层游标。limit 约束转换前接收的源行。接入数据库时可把 rows 直接交给独立的 [rowbind-mssql](rowbind-mssql/README.md)，核心库无需驱动。
+
 ## 切换 Excel 工作表
 
 ```java

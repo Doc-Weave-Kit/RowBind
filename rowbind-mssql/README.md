@@ -1,0 +1,76 @@
+# RowBind SQL Server adapter
+
+From the repository root, run `mvn clean install` then `mvn -f rowbind-mssql/pom.xml clean install`. Add `io.github.doc-weave-kit:rowbind-mssql:0.1.0-SNAPSHOT` alongside the existing core dependency. This independent build has a test-only dependency on core and a compile dependency on Microsoft JDBC 13.6.2.jre8. To test another driver, add `-Dmssql.version=12.8.1.jre8` to the adapter build. Align the driver's version in the application too. No URL switch is required for explicit bulk copy.
+
+## External transaction
+
+The example assumes an application-owned, non-enlisted Microsoft JDBC connection and a trusted destination. The caller owns the connection and the outermost cursor. Pass a fresh connection with auto-commit disabled. The adapter borrows the iterator. Use one connection, bulk copy, cursor and adapter per worker. Only immutable metadata may be shared.
+
+```java
+import com.microsoft.sqlserver.jdbc.*;
+import io.github.chrislee0.rowbind.RowCursor;
+import io.github.chrislee0.rowbind.mssql.*;
+import java.sql.Connection;
+import java.util.*;
+import static io.github.chrislee0.rowbind.mssql.BulkColumn.*;
+
+class ImportFile {
+    static final List<BulkColumn> COLUMNS = Collections.unmodifiableList(Arrays.asList(
+        integer("recordId"), nvarchar("itemId", 64), nvarchar("calculated", 100)));
+
+    static void write(Connection conn, RowCursor<Object[]> rows) throws Exception {
+        if (conn.getAutoCommit()) throw new IllegalArgumentException("Disable auto-commit first");
+        try {
+            try (SQLServerBulkCopy bulk = new SQLServerBulkCopy(conn)) {
+                SQLServerBulkCopyOptions options = new SQLServerBulkCopyOptions();
+                options.setTableLock(false);
+                options.setBatchSize(262144);
+                options.setBulkCopyTimeout(120);
+                options.setKeepNulls(true);
+                options.setUseInternalTransaction(false);
+                bulk.setBulkCopyOptions(options);
+                bulk.setDestinationTableName("dbo.ImportTemp");
+                IteratorBulkData data = new IteratorBulkData(rows, COLUMNS);
+                data.addMappings(bulk);
+                bulk.writeToServer(data);
+            }
+            conn.commit();
+        } catch (Exception | Error failure) {
+            try { conn.rollback(); }
+            catch (Exception rollback) { failure.addSuppressed(rollback); }
+            throw failure;
+        }
+    }
+}
+```
+
+The batch size controls driver batches. One commit here covers the entire file. For bounded transactions use an outer `while (rows.hasNext())` loop with a new bulk copy and `new IteratorBulkData(rows, COLUMNS, 262144)` for each write and commit. A window counts **output** rows and never advances beyond its boundary, even mid-expansion. Keep the same cursor open. If a write fails, roll back the current transaction, discard that cursor and reconcile the staging table and checkpoint before restarting. Previous commits survive. A lost commit acknowledgement may leave the outcome unknown. Never replay automatically.
+
+## Data contract
+
+Each call to next advances once. Repeated getRowData returns the same array until the next advance. It throws before the first row, after failure and at EOF. Supply a fresh array per output. Column names drive explicit one-based ordinal-to-name mappings. Use null for SQL NULL. Use setKeepNulls(true) when a destination default should not replace it. No schema discovery or coercion is performed here.
+
+| Factory | Java value | Local validation |
+| --- | --- | --- |
+| integer, bigint, bit | Integer, Long, Boolean | Exact wrapper type |
+| decimal | BigDecimal | Precision 1–38 and scale 0–precision. Excess fractional scale fails even for trailing zeros |
+| date, datetime2 | java.sql.Date, java.sql.Timestamp | datetime2 scale 0–7. Reject sub-scale nanos. Allow room for Timestamp's fractional text |
+| nvarchar, nvarcharMax | String | UTF-16 code units, 1–4000 or MAX. A supplementary character takes two units |
+| varchar | String | 1–8000 encoded bytes, explicit target code page, reject unencodable text |
+| varbinary | byte[] | 1–8000 bytes |
+
+Local checks reflect source metadata. Destination collation, code page, temporal conversion, nullability, truncation and server limits require a real database test. Use Unicode types when unsure. MAX values are strings in memory. Do not serialize a live adapter even though the driver interface extends Serializable.
+
+## Operations
+
+Use a cancellationCheck callback to throw from row production. It cannot interrupt blocked JDBC I/O. Configure bulk and connection timeouts, and use only cancellation supported by your driver and pool. On worker failure signal peers, wait for actual termination and verify rollback before staging cleanup or publication. Never switch incomplete data. Start with 1, 2 and 4 files. Test heap and CCI locking separately.
+
+The Microsoft constructor accepts specific driver connection implementations. Test Liberty pool wrappers and transaction enlistment in deployment. Do not blindly unwrap, close a physical connection, or call local commit/rollback under a container-managed transaction. This example does not manage JTA.
+
+[Bulk copy](https://learn.microsoft.com/en-us/sql/connect/jdbc/using-bulk-copy-with-the-jdbc-driver) · [Columnstore loading](https://learn.microsoft.com/en-us/sql/relational-databases/indexes/columnstore-indexes-data-loading-guidance)
+
+## Verification
+
+Run `mvn clean install` at the repository root and `mvn -f rowbind-mssql/pom.xml clean test`. The test runner checks offline metadata, validation, exception propagation and output windows that split a single source row across calls. Without `ROWBIND_SQLSERVER_TEST_URL` it prints an explicit integration skip.
+
+Set that environment variable to a complete JDBC URL via a private test environment only. Never commit credentials. Rerun the adapter tests on a disposable SQL Server with local temp table and clustered columnstore support and access to session waits and tempdb rowgroup metadata. The optional test creates session-local tables, verifies reordered columns, nulls, Unicode, datetime2, long text, rollback and source cancellation. It runs 1/2/4 workers with separate tables at 11,000, 102,400 and 262,144 rows each. It checks row totals, logs actual rowgroup states and reports per-worker wall time including commit, source time and session wait deltas. Source timing includes iteration and conversion. The remainder includes validation, driver, network and SQL work. These are independent tempdb loads and do not model concurrent writes to a shared staging table or a Liberty pool.

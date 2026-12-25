@@ -49,6 +49,9 @@ public final class RowBindTest {
             binary(xlsb);
             numericBinding(xlsb);
             streaming(csv,xlsx,xlsb);
+            iterators(csv,xlsx,xlsb);
+            transforms(csv,xlsx,xlsb);
+            emptyInputs(csv,xlsx,xlsb);
             System.out.println(checks + " checks passed");
         } finally {
             Files.deleteIfExists(csv);
@@ -57,18 +60,189 @@ public final class RowBindTest {
         }
     }
 
+    private static void emptyInputs(Path csv, Path xlsx, Path xlsb) throws Exception {
+        write(csv,"");
+        try (RowCursor<Base> rows = RowBind.read(csv,Base.class).cursor()) {
+            expect(IllegalArgumentException.class,rows::hasNext,"Missing header");
+            eq(ReadReport.Reason.FAILED,rows.report().reason);
+        }
+        for (Path file : Arrays.asList(xlsx,xlsb)) {
+            write(file,"");
+            RowBind<Base> input = RowBind.read(file,Base.class);
+            try { input.cursor().close(); throw new AssertionError("Invalid workbook accepted"); }
+            catch (IOException expected) { checks++; }
+            if (file == xlsx) Fixtures.workbook(file,0,false);
+            else BinaryFixtures.workbook(file,0,false);
+            try (RowCursor<Base> rows = input.cursor()) {
+                eq(false,rows.hasNext());
+                eq(ReadReport.Reason.COMPLETED,rows.report().reason);
+            }
+        }
+        write(csv,"id");
+        try (RowCursor<Base> rows = RowBind.read(csv,Base.class).cursor().transform(it -> it)) {
+            eq(false,rows.hasNext());
+            eq(0L,rows.report().accepted);
+        }
+    }
+
+    private static void iterators(Path csv, Path xlsx, Path xlsb) throws Exception {
+        write(csv,"id,name\n1,a\n2,b\n3,c");
+        Fixtures.workbook(xlsx,3,false);
+        BinaryFixtures.workbook(xlsb,3,false);
+        for (Path file : Arrays.asList(csv,xlsx,xlsb)) {
+            RowBind<Item> reader = RowBind.read(file,Item.class).sharedStrings(RowBind.Storage.DISK,0);
+            try (RowCursor<Item> rows = reader.cursor()) {
+                expect(IllegalStateException.class, () -> reader.map("id","other"), "active");
+                expect(IllegalStateException.class, () -> reader.limit(2), "active");
+                for (long id = 1; id <= 3; id++) {
+                    eq(true,rows.hasNext());
+                    eq(true,rows.hasNext());
+                    eq(id,rows.next().id);
+                }
+                eq(false,rows.hasNext());
+                eq(false,rows.hasNext());
+                expect(java.util.NoSuchElementException.class,rows::next,"No more");
+                eq(ReadReport.Reason.COMPLETED,reader.report().reason);
+            }
+            try (RowCursor<Item> rows = reader.limit(1).cursor()) {
+                eq(1L,rows.next().id);
+                eq(false,rows.hasNext());
+                eq(ReadReport.Reason.LIMIT,reader.report().reason);
+            }
+            try (RowCursor<Item> rows = reader.cursor()) {
+                eq(true,rows.hasNext());
+                rows.close();
+                rows.close();
+                expect(IllegalStateException.class,rows::next,"closed");
+                eq(ReadReport.Reason.CLOSED,reader.report().reason);
+            }
+            try (RowCursor<Item> rows = reader.limit(0).cursor()) {
+                eq(false,rows.hasNext());
+            }
+        }
+        write(csv,"id\n1\n\"unclosed");
+        try (RowCursor<Base> rows = RowBind.read(csv,Base.class).cursor()) {
+            eq(1L,rows.next().id);
+            expect(java.io.UncheckedIOException.class, rows::hasNext, "3");
+        }
+    }
+
+    private static final class Broken implements java.util.Iterator<Base>, AutoCloseable {
+        final java.util.Iterator<Base> source;
+        final String label;
+        final RuntimeException failure;
+        final StringBuilder order;
+        Broken(java.util.Iterator<Base> source, String label, StringBuilder order, RuntimeException failure) {
+            this.failure = failure;
+            this.order = order;
+            this.source = source;
+            this.label = label;
+        }
+        public boolean hasNext() { return source.hasNext(); }
+        public Base next() { throw failure; }
+        public void close() throws IOException { order.append(label); throw new IOException(label); }
+    }
+
+    private static void transforms(Path csv, Path xlsx, Path xlsb) throws Exception {
+        write(csv,"id,ids,details\n1,\"a,, b,\",/java/path\n2,,other\n3,end,unused");
+        int[] factories = {0};
+        RecordSplitIterator[] split = {null};
+        RowBind<RecordSplitIterator.SourceRecord> reader =
+                RowBind.read(csv,RecordSplitIterator.SourceRecord.class).limit(2);
+        try (RowCursor<Object[]> rows = reader.cursor()
+                .transform(it -> { factories[0]++; return split[0] = new RecordSplitIterator(it); })
+                .transform(it -> { factories[0]++; return it; })) {
+            eq(2,factories[0]);
+            eq(0L,split[0].calculations);
+            Object[] last = null;
+            for (String token : new String[]{"a","","b","",null}) {
+                eq(true,rows.hasNext());
+                eq(true,rows.hasNext());
+                Object[] row = rows.next();
+                eq(false,row == last);
+                eq(token,row[1]);
+                eq(token == null ? "Other" : "Java",row[2]);
+                last = row;
+            }
+            eq(false,rows.hasNext());
+            eq(2L,split[0].calculations);
+            eq(2,factories[0]);
+        }
+        eq(ReadReport.Reason.LIMIT,reader.report().reason);
+        RuntimeException stop = new java.util.concurrent.CancellationException("stop");
+        boolean[] cancel = {false};
+        reader.cancellationCheck(() -> { if (cancel[0]) throw stop; });
+        try (RowCursor<Object[]> rows = reader.cursor().transform(RecordSplitIterator::new)) {
+            rows.next();
+            eq(true,rows.hasNext());
+            cancel[0] = true;
+            try { rows.next(); throw new AssertionError(); }
+            catch (RuntimeException e) { eq(stop,e); }
+        }
+        eq(ReadReport.Reason.FAILED,reader.report().reason);
+        cancel[0] = false;
+        expect(NullPointerException.class,() -> reader.cursor().transform(null),"transformer");
+        expect(NullPointerException.class,() -> reader.cursor().transform(it -> null),"returned");
+        expect(IllegalArgumentException.class,() -> reader.cursor().transform(it -> {
+            throw new IllegalArgumentException("factory");
+        }),"factory");
+        eq(ReadReport.Reason.FAILED,reader.report().reason);
+
+        for (Path file : Arrays.asList(csv,xlsx,xlsb)) {
+            RowBind<Base> input = RowBind.read(file,Base.class).sharedStrings(RowBind.Storage.DISK,0);
+            try (RowCursor<Base> rows = input.cursor().transform(it -> new java.util.Iterator<Base>() {
+                Base pending;
+                public boolean hasNext() {
+                    while (pending == null && it.hasNext()) {
+                        Base row = it.next();
+                        if (row.id > 2) pending = row;
+                    }
+                    return pending != null;
+                }
+                public Base next() {
+                    if (!hasNext()) throw new java.util.NoSuchElementException();
+                    Base value = pending;
+                    pending = null;
+                    return value;
+                }
+            })) {
+                eq(3L,rows.next().id);
+                eq(false,rows.hasNext());
+            }
+            StringBuilder order = new StringBuilder();
+            RuntimeException failure = new RuntimeException("primary");
+            try (RowCursor<Base> rows = input.cursor().transform(it -> new Broken(it,"A",order,failure))
+                    .transform(it -> new Broken(it,"B",order,failure))) {
+                rows.next();
+                throw new AssertionError();
+            } catch (RuntimeException e) {
+                eq(failure,e);
+                eq("BA",order.toString());
+                eq(2,e.getSuppressed().length);
+                eq("B",e.getSuppressed()[0].getMessage());
+                eq("A",e.getSuppressed()[1].getMessage());
+            }
+            eq(ReadReport.Reason.FAILED,input.report().reason);
+            try (RowCursor<Base> rows = input.cursor().transform(it -> new Broken(it,"C",order,failure))) {
+                expect(java.io.UncheckedIOException.class,rows::close,"C");
+            }
+            eq("BAC",order.toString());
+            eq(1,input.read(1).size());
+        }
+    }
+
     private static void streaming(Path csv, Path xlsx, Path xlsb) throws Exception {
         write(csv,"id,name,extra\r\n1,,\r\n2,abc\r\n3,z,x\r\n");
         RowBind<RowView> raw = RowBind.raw(csv);
         RowView first, saved;
         try (RowCursor<RowView> rows = raw.cursor()) {
-            eq(true,rows.next());
-            first = rows.get();
+            eq(true,rows.hasNext());
+            first = rows.next();
             saved = first.snapshot();
             eq(RowView.Kind.STRING,first.kind(1));
             eq("",first.text(1));
-            eq(true,rows.next());
-            eq(RowView.Kind.MISSING,rows.get().kind(2));
+            eq(true,rows.hasNext());
+            eq(RowView.Kind.MISSING,rows.next().kind(2));
             expect(IllegalStateException.class, () -> first.text(0), "expired");
             eq(1L,saved.longValue(0));
             expect(IllegalStateException.class, raw::cursor, "Recursive");

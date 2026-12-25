@@ -1,6 +1,6 @@
 # RowBind implementation guide
 
-Read the [streaming contracts](API.md) and [mapping examples](../README.md). Use Java 8, one Maven module and no runtime dependencies.
+Read the [streaming contracts](API.md) and [mapping examples](../README.md). Use Java 8, a standalone core Maven artifact and no third-party core dependencies.
 
 - Use a small DTO for projection. The compiled mapping holds aliases, indexes, field access and conversions. Keep converters outside parser code. Field converters replace global converters. Dates are decoded last.
 - Choose the synchronous cursor for pull consumers such as SQL Server Bulk Copy. Use RowBind.raw when no DTO is needed. Copy an escaping RowView with snapshot. Use forEachBatch for owned lists. Keep transactions and database calls in the application.
@@ -11,3 +11,8 @@ Read the [streaming contracts](API.md) and [mapping examples](../README.md). Use
 ## Performance and resource reporting
 
 Exact XLSB literal integers may bypass string conversion for integer DTO fields. Custom converters, formatted dates, non-integral values and formulas retain the text path. Do not trade source-text or precision semantics for throughput. `ReadReport.tempBytes` measures peak logical shared-string temporary storage, not heap or physical filesystem usage. Claim performance improvements only after running benchmarks.
+
+## Streaming imports
+
+- Reuse RowSource, RowScan and ScanSession. Keep a single parser per format. Use RowCursor.hasNext()/next() with try-with-resources on the outermost cursor. Invoke each transform factory once. See [RecordSplitIterator](../src/test/java/io/github/chrislee0/rowbind/RecordSplitIterator.java).
+- Isolate the driver in [rowbind-mssql](../rowbind-mssql/README.md). Test mid-expansion window boundaries, cancellation, cleanup and exception identity. Run mvn clean install for core and mvn clean test separately for the adapter. Report offline checks separately from SQL Server runs.

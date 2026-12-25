@@ -36,3 +36,35 @@ Compared 9bfbef2 and the code at 2f57b3b on Linux, Zulu 8u452, 96 MiB fixed heap
 | 100/100 | 1,117.0, 1,401.7 | 630.4, 695.9 | 8,199 → 4,679 |
 
 Allocation fell in both cases. Narrow timing overlapped. Shared-host timings vary, so use these as observations only. The 32 MiB regression read 10M CSV, 1,048,575 XLSX and 1,048,575 XLSB records. Their logical spool peaks were 0, 26,151,876 and 26,151,846 bytes. All cancellation probes preserved the thrown exception and reopened successfully.
+
+### Joined cursor and transform, 2026-12-26
+
+Run on HotSpot JDK 8 after checkout. The following uses only synthetic data and does not contact SQL Server.
+
+```sh
+sh verify.sh 10000000
+sh verify.sh wide
+javac -cp target/verify/classes -d target/verify/classes benchmarks/StreamingBenchmark.java
+java -Xms32m -Xmx32m -XX:+UseSerialGC -cp target/verify/classes io.github.chrislee0.rowbind.StreamingBenchmark
+```
+
+Linux, Zulu 8u452. LargeRead validates IDs and names twice per input with a stateful iterator under -Xmx32m. The final three columns below refer to the separate 5,000-row batch and cancellation probes in the same run. The pool peak sum is not a simultaneous live heap measurement.
+
+| Format | Source rows | Cursor outputs | Cursor seconds | Batch pool peak sum B | Logical spool B | Cancellation ms |
+|---|---:|---:|---:|---:|---:|---:|
+| CSV | 10,000,000 | 20,000,000 | 4.000 | 11,534,480 | 0 | 0.046 |
+| XLSX | 1,048,575 | 2,097,150 | 3.536 | 13,426,608 | 26,151,876 | 0.121 |
+| XLSB | 1,048,575 | 2,097,150 | 0.903 | 15,687,776 | 26,151,846 | 0.232 |
+
+StreamingBenchmark uses one distinct 800,000-row CSV per worker, two fresh output arrays per source row and the same split and validation in each mode. Each combination has one warmup and three timed runs. Table values are independent medians except the maximum observed post-GC heap, taken across all three trials. GC notifications measure retained heap after collections, including potentially unreachable objects surviving a minor collection. This is a proxy for live memory. Allocations are worker-thread bytes divided by source rows.
+
+| Workers | Mode | Source rows/s | B/source | Max after GC MiB | GC count | GC ms |
+|---:|---|---:|---:|---:|---:|---:|
+| 1 | Batch 5,000 | 1,922,515 | 483.1 | 1.96 | 43 | 55 |
+| 1 | Cursor | 1,997,779 | 479.0 | 1.19 | 43 | 25 |
+| 2 | Batch 5,000 | 2,156,575 | 483.1 | 30.50 | 87 | 196 |
+| 2 | Cursor | 2,110,761 | 479.0 | 1.99 | 86 | 58 |
+| 4 | Batch 5,000 | 1,826,309 | 483.1 | 30.56 | 186 | 742 |
+| 4 | Cursor | 2,957,995 | 479.0 | 2.09 | 172 | 115 |
+
+Median split plus validation worker time for batches was 100.7, 421.7 and 1,801.7 ms respectively, summed across workers. Cursor iteration interleaves parsing and splitting, so its zero batch timer is inapplicable. The cursor reduced retained heap in these trials. Throughput was slightly lower for two workers. File creation is excluded. No SQL save time, wait or rowgroup results were measured. Use the [opt-in adapter checks](../rowbind-mssql/README.md#verification) for those.
