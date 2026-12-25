@@ -53,6 +53,7 @@ public final class RowBindTest {
             transforms(csv,xlsx,xlsb);
             checkpointCounts(csv,xlsx,xlsb);
             saveBatches(csv,xlsx,xlsb);
+            arrayProjection(csv,xlsx,xlsb);
             emptyInputs(csv,xlsx,xlsb);
             System.out.println(checks + " checks passed");
         } finally {
@@ -60,6 +61,63 @@ public final class RowBindTest {
             Files.deleteIfExists(xlsx);
             Files.deleteIfExists(xlsb);
         }
+    }
+
+    private static void arrayProjection(Path csv, Path xlsx, Path xlsb) throws Exception {
+        write(csv,"irrelevant,Name,ID\nx,名字-1,1\nx,名字-2,2\n");
+        ProjectedColumn id = new ProjectedColumn("id",Long.class);
+        ProjectedColumn name = new ProjectedColumn("name",String.class);
+        for (Path file : Arrays.asList(csv,xlsx,xlsb)) {
+            RowBind<RowView> input = RowBind.raw(file).limit(2);
+            Object[] first;
+            try (RowCursor<Object[]> rows = input.reusingCursor(name,id,new ProjectedColumn("ID",Integer.class))) {
+                first = rows.next();
+                eq(Arrays.asList("名字-1",1L,1),Arrays.asList(first));
+                eq(true,first == rows.next());
+                eq(Arrays.asList("名字-2",2L,2),Arrays.asList(first));
+                eq(false,rows.hasNext());
+            }
+            eq(2L,input.report().accepted);
+            try (RowCursor<Object[]> rows = input.reusingCursor(id,new ProjectedColumn("id",String.class))) {
+                Object[] next = rows.next();
+                eq(false,first == next);
+                eq(Arrays.asList(1L,"1"),Arrays.asList(next));
+            }
+            try (RowCursor<Object[]> rows = input.globalConverter((v,h) -> v+"0").reusingCursor(id)) {
+                eq(10L,rows.next()[0]);
+            }
+        }
+        ProjectedColumn date = new ProjectedColumn("date",LocalDateTime.class);
+        for (Path file : Arrays.asList(xlsx,xlsb)) {
+            RowBind<RowView> reader = RowBind.raw(file).sheet("明细").allowFormulas(true).limit(2)
+                    .headerRow(file == xlsb ? 3 : 1);
+            try (RowCursor<Object[]> rows = reader.reusingCursor(date)) {
+                eq(LocalDateTime.of(file == xlsb ? 1904 : 1900,3,1,12,0)
+                        .plusDays(file == xlsb ? 1 : 0),rows.next()[0]);
+                eq(null,rows.next()[0]);
+            }
+        }
+        BinaryFixtures.workbook(xlsb,2,false,0,new double[]{2147483648d,2});
+        RowBind<RowView> binary = RowBind.raw(xlsb).errorPolicy(RowBind.ErrorPolicy.COLLECT);
+        try (RowCursor<Object[]> rows = binary.reusingCursor(new ProjectedColumn("ID",Integer.class))) {
+            eq(2,rows.next()[0]);
+            eq("2147483648",rows.report().samples.get(0).raw);
+        }
+        write(csv,"I D,id,Name\n1,2,A\n3,,\n4,bad,C\n5,6,D\n");
+        RowBind<RowView> input = RowBind.raw(csv).ignoreWhitespace(true);
+        expect(IllegalArgumentException.class,() -> input.reusingCursor(id).next(),"Ambiguous");
+        expect(IllegalArgumentException.class,() -> input.reusingCursor(date).next(),"No header");
+        input.duplicates(LAST).errorPolicy(RowBind.ErrorPolicy.USE_NULL);
+        try (RowCursor<Object[]> rows = input.reusingCursor(id,name)) {
+            eq(2L,rows.next()[0]);
+            eq(Arrays.asList(null,null),Arrays.asList(rows.next()));
+            eq(Arrays.asList(null,"C"),Arrays.asList(rows.next()));
+            eq(6L,rows.next()[0]);
+        }
+        eq(1L,input.report().errors);
+        eq("bad",input.report().samples.get(0).raw);
+        expect(IllegalArgumentException.class,input::reusingCursor,"Missing");
+        expect(IllegalStateException.class,() -> RowBind.read(csv,Base.class).reusingCursor(id),"raw");
     }
 
     private static void checkpointCounts(Path... files) throws Exception {

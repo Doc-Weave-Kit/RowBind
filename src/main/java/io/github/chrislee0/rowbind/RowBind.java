@@ -403,11 +403,27 @@ public final class RowBind<T> {
     /** Open a single-pass iterator. A raw view expires on the next lookahead or close. */
     public RowCursor<T> cursor() throws IOException { return new RowCursor<>(open(limit)); }
 
+    /**
+     * Open a typed projection on a raw reader. Every result aliases one array owned by
+     * this cursor. Consume or clone it before the next hasNext/next, including in transforms.
+     */
+    public RowCursor<Object[]> reusingCursor(ProjectedColumn... columns) throws IOException {
+        if (!raw) throw new IllegalStateException("A projected cursor requires RowBind.raw");
+        ProjectedColumn[] fields = columns.clone();
+        if (fields.length == 0) throw new IllegalArgumentException("Missing projected columns");
+        for (ProjectedColumn field : fields) Objects.requireNonNull(field,"projected column");
+        return new RowCursor<>(open(limit,header -> mapping.project(header,fields)));
+    }
+
     private ScanSession<T> open(long maximum) throws IOException {
+        return open(maximum,raw ? null : mapping::compile);
+    }
+
+    private <R> ScanSession<R> open(long maximum, Mapping.Compiler<R> compiler) throws IOException {
         if (reading) throw new IllegalStateException("Recursive read on the same reader");
         reading = true;
         last = null;
-        RowScan<T> scan = new RowScan<>(this,raw ? null : mapping,headerRow,format != Format.CSV);
+        RowScan<R> scan = new RowScan<>(this,compiler,headerRow,format != Format.CSV);
         try {
             scan.checkpoint();
             RowSource source = maximum == 0 ? null : format == Format.CSV

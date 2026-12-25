@@ -17,7 +17,7 @@ final class RowScan<T> {
     private final int retention;
     private final long threshold;
     private final Runnable check;
-    private final Mapping<T> mapping;
+    private final Mapping.Compiler<T> mapping;
     private final long headerRow;
     private final boolean excel;
     private final Consumer<ReadReport> listener;
@@ -38,7 +38,7 @@ final class RowScan<T> {
     T current;
     RuntimeException cancelled;
 
-    RowScan(RowBind<T> reader, Mapping<T> mapping, long headerRow, boolean excel) {
+    RowScan(RowBind<?> reader, Mapping.Compiler<T> mapping, long headerRow, boolean excel) {
         this.mapping = mapping;
         this.headerRow = headerRow;
         this.excel = excel;

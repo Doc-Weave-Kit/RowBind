@@ -134,10 +134,19 @@ final class Mapping<T> {
         return caseSensitive ? text : text.toLowerCase(Locale.ROOT);
     }
 
-    Plan<T> compile(List<String> header) {
-        if (lastPlan != null && header.equals(lastHeader)) return lastPlan;
+    interface Compiler<R> {
+        Plan<R> compile(List<String> header);
+    }
+
+    private List<String> normalized(List<String> header) {
         List<String> names = new ArrayList<>(header.size());
         for (String name : header) names.add(normalize(name));
+        return names;
+    }
+
+    Plan<T> compile(List<String> header) {
+        if (lastPlan != null && header.equals(lastHeader)) return lastPlan;
+        List<String> names = normalized(header);
         List<Column> columns = new ArrayList<>();
         // Slot zero means ignored. Sparse rows never allocate placeholders for column gaps.
         int[] slots = new int[header.size()];
@@ -156,7 +165,7 @@ final class Mapping<T> {
         }
         if (columns.isEmpty()) throw new IllegalArgumentException("No matching writable fields");
         lastHeader = new ArrayList<>(header);
-        lastPlan = new Plan<>(model.constructor, columns, slots, width);
+        lastPlan = new BeanPlan<>(model.constructor, columns, slots, width);
         return lastPlan;
     }
 
@@ -237,22 +246,14 @@ final class Mapping<T> {
         }
     }
 
-    static final class Plan<T> {
-        private final Constructor<T> constructor;
-        private final Column[] columns;
+    abstract static class Plan<T> {
         private final int[] slots;
-        private final int width;
-        private final boolean[] integral;
+        final boolean[] integral;
 
-        Plan(Constructor<T> constructor, List<Column> columns, int[] slots, int width) {
+        Plan(int[] slots, int width) {
             this.slots = slots;
-            this.width = width;
-            this.constructor = constructor;
-            this.columns = columns.toArray(new Column[0]);
             integral = new boolean[width];
-            Arrays.fill(integral, true);
-            integral[0] = false;
-            for (Column column : this.columns) if (column.integralKind == 0) integral[column.slot] = false;
+            Arrays.fill(integral,1,width,true);
         }
 
         int slot(int index) {
@@ -260,10 +261,90 @@ final class Mapping<T> {
         }
 
         int width() {
-            return width;
+            return integral.length;
         }
 
         boolean acceptsIntegral(int slot) { return integral[slot]; }
+
+        abstract T bind(long row, String[] values, long[] integers, boolean excel, boolean date1904, RowScan<?> scan);
+    }
+
+    Plan<Object[]> project(List<String> header, ProjectedColumn[] fields) {
+        List<String> names = normalized(header);
+        int[] slots = new int[header.size()];
+        int[] indices = new int[fields.length];
+        int width = 1;
+        for (int i = 0; i < fields.length; i++) {
+            String name = fields[i].header;
+            int index = find(names,new Rule(null,false,new String[]{name},null,null));
+            if (index < 0) throw new IllegalArgumentException("No header for " + name);
+            if (slots[index] == 0) slots[index] = width++;
+            indices[i] = index;
+        }
+        return new ArrayPlan(slots,width,indices,fields,header,globalConverter);
+    }
+
+    private static final class ArrayPlan extends Plan<Object[]> {
+        private final Object[] output;
+        private final int[] indices, inputs;
+        private final ProjectedColumn[] fields;
+        private final List<String> header;
+        private final BiFunction<String,String,String> converter;
+
+        ArrayPlan(int[] slots, int width, int[] indices, ProjectedColumn[] fields, List<String> header,
+                  BiFunction<String,String,String> converter) {
+            super(slots,width);
+            this.indices = indices;
+            this.fields = fields;
+            this.header = header;
+            this.converter = converter;
+            output = new Object[fields.length];
+            inputs = new int[fields.length];
+            for (int i = 0; i < fields.length; i++) {
+                inputs[i] = slots[indices[i]];
+                Class<?> type = fields[i].type;
+                if (converter != null || (type != Long.class && type != Integer.class))
+                    integral[inputs[i]] = false;
+            }
+        }
+
+        @Override Object[] bind(long row, String[] values, long[] integers, boolean excel, boolean date1904,
+                                RowScan<?> scan) {
+            for (int i = 0; i < fields.length; i++) {
+                if ((i & 63) == 63) scan.checkpoint();
+                int slot = inputs[i];
+                String text = values[slot];
+                output[i] = null;
+                try {
+                    if (integers != null && integers[slot] != Long.MIN_VALUE) {
+                        long value = integers[slot];
+                        if (fields[i].type == Long.class) output[i] = value;
+                        else output[i] = Math.toIntExact(value);
+                    } else if (text != null) {
+                        if (converter != null) text = converter.apply(text,header.get(indices[i]));
+                        if (text != null && !text.isEmpty()) output[i] = fields[i].decoder.decode(text,excel,date1904);
+                    }
+                } catch (RuntimeException failure) {
+                    scan.error(row,indices[i],fields[i].header,values[slot] == null
+                            ? Long.toString(integers[slot]) : values[slot],failure);
+                    if (scan.policy == RowBind.ErrorPolicy.COLLECT || scan.policy == RowBind.ErrorPolicy.SKIP_ROW)
+                        return null;
+                }
+            }
+            return output;
+        }
+    }
+
+    private static final class BeanPlan<T> extends Plan<T> {
+        private final Constructor<T> constructor;
+        private final Column[] columns;
+
+        BeanPlan(Constructor<T> constructor, List<Column> columns, int[] slots, int width) {
+            super(slots,width);
+            this.constructor = constructor;
+            this.columns = columns.toArray(new Column[0]);
+            for (Column column : this.columns) if (column.integralKind == 0) integral[column.slot] = false;
+        }
 
         T bind(long row, String[] values, long[] integers, boolean excel, boolean date1904, RowScan<?> scan) {
             T result;
