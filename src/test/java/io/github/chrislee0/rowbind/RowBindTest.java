@@ -49,11 +49,54 @@ public final class RowBindTest {
             binary(xlsb);
             numericBinding(xlsb);
             streaming(csv,xlsx,xlsb);
+            iterators(csv,xlsx,xlsb);
             System.out.println(checks + " checks passed");
         } finally {
             Files.deleteIfExists(csv);
             Files.deleteIfExists(xlsx);
             Files.deleteIfExists(xlsb);
+        }
+    }
+
+    private static void iterators(Path csv, Path xlsx, Path xlsb) throws Exception {
+        write(csv,"id,name\n1,a\n2,b\n3,c");
+        Fixtures.workbook(xlsx,3,false);
+        BinaryFixtures.workbook(xlsb,3,false);
+        for (Path file : Arrays.asList(csv,xlsx,xlsb)) {
+            RowBind<Item> reader = RowBind.read(file,Item.class).sharedStrings(RowBind.Storage.DISK,0);
+            try (RowIterator<Item> rows = reader.rows()) {
+                expect(IllegalStateException.class, () -> reader.map("id","other"), "active");
+                expect(IllegalStateException.class, () -> reader.limit(2), "active");
+                for (long id = 1; id <= 3; id++) {
+                    eq(true,rows.hasNext());
+                    eq(true,rows.hasNext());
+                    eq(id,rows.next().id);
+                }
+                eq(false,rows.hasNext());
+                eq(false,rows.hasNext());
+                expect(java.util.NoSuchElementException.class,rows::next,"No more");
+                eq(ReadReport.Reason.COMPLETED,reader.report().reason);
+            }
+            try (RowIterator<Item> rows = reader.limit(1).rows()) {
+                eq(1L,rows.next().id);
+                eq(false,rows.hasNext());
+                eq(ReadReport.Reason.LIMIT,reader.report().reason);
+            }
+            try (RowIterator<Item> rows = reader.rows()) {
+                eq(true,rows.hasNext());
+                rows.close();
+                rows.close();
+                expect(IllegalStateException.class,rows::next,"closed");
+                eq(ReadReport.Reason.CLOSED,reader.report().reason);
+            }
+            try (RowIterator<Item> rows = reader.limit(0).rows()) {
+                eq(false,rows.hasNext());
+            }
+        }
+        write(csv,"id\n1\n\"unclosed");
+        try (RowIterator<Base> rows = RowBind.read(csv,Base.class).rows()) {
+            eq(1L,rows.next().id);
+            expect(java.io.UncheckedIOException.class, rows::hasNext, "3");
         }
     }
 

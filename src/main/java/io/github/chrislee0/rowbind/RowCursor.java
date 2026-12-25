@@ -61,7 +61,7 @@ public final class RowCursor<T> implements Closeable {
     }
     void fail(Throwable e) {
         try { finish(Reason.FAILED); }
-        catch (IOException | RuntimeException cleanup) { if (cleanup != e) e.addSuppressed(cleanup); }
+        catch (IOException | RuntimeException | Error cleanup) { if (cleanup != e) e.addSuppressed(cleanup); }
     }
     public T get() {
         if (scan.current == null) throw new IllegalStateException("No current row");
@@ -72,7 +72,7 @@ public final class RowCursor<T> implements Closeable {
         if (report != null) return;
         scan.reset();
         try { if (source != null) source.close(); }
-        catch (IOException | RuntimeException e) { reason = Reason.FAILED; throw e; }
+        catch (IOException | RuntimeException | Error e) { reason = Reason.FAILED; throw e; }
         finally {
             report = new ReadReport(scan,reason);
             release.accept(report);
