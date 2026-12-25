@@ -50,6 +50,7 @@ public final class RowBindTest {
             numericBinding(xlsb);
             streaming(csv,xlsx,xlsb);
             iterators(csv,xlsx,xlsb);
+            transforms(csv,xlsx,xlsb);
             System.out.println(checks + " checks passed");
         } finally {
             Files.deleteIfExists(csv);
@@ -97,6 +98,110 @@ public final class RowBindTest {
         try (RowIterator<Base> rows = RowBind.read(csv,Base.class).rows()) {
             eq(1L,rows.next().id);
             expect(java.io.UncheckedIOException.class, rows::hasNext, "3");
+        }
+    }
+
+    private static final class Broken implements java.util.Iterator<Base>, AutoCloseable {
+        final java.util.Iterator<Base> source;
+        final String label;
+        final RuntimeException failure;
+        final StringBuilder order;
+        Broken(java.util.Iterator<Base> source, String label, StringBuilder order, RuntimeException failure) {
+            this.failure = failure;
+            this.order = order;
+            this.source = source;
+            this.label = label;
+        }
+        public boolean hasNext() { return source.hasNext(); }
+        public Base next() { throw failure; }
+        public void close() throws IOException { order.append(label); throw new IOException(label); }
+    }
+
+    private static void transforms(Path csv, Path xlsx, Path xlsb) throws Exception {
+        write(csv,"id,ids,details\n1,\"a,, b,\",/java/path\n2,,other\n3,end,unused");
+        int[] factories = {0};
+        RecordSplitIterator[] split = {null};
+        RowBind<RecordSplitIterator.SourceRecord> reader =
+                RowBind.read(csv,RecordSplitIterator.SourceRecord.class).limit(2);
+        try (RowIterator<Object[]> rows = reader.cursor()
+                .transform(it -> { factories[0]++; return split[0] = new RecordSplitIterator(it); })
+                .transform(it -> { factories[0]++; return it; })) {
+            eq(2,factories[0]);
+            eq(0L,split[0].calculations);
+            Object[] last = null;
+            for (String token : new String[]{"a","","b","",null}) {
+                eq(true,rows.hasNext());
+                eq(true,rows.hasNext());
+                Object[] row = rows.next();
+                eq(false,row == last);
+                eq(token,row[1]);
+                eq(token == null ? "Other" : "Java",row[2]);
+                last = row;
+            }
+            eq(false,rows.hasNext());
+            eq(2L,split[0].calculations);
+            eq(2,factories[0]);
+        }
+        eq(ReadReport.Reason.LIMIT,reader.report().reason);
+        RuntimeException stop = new java.util.concurrent.CancellationException("stop");
+        boolean[] cancel = {false};
+        reader.cancellationCheck(() -> { if (cancel[0]) throw stop; });
+        try (RowIterator<Object[]> rows = reader.rows().transform(RecordSplitIterator::new)) {
+            rows.next();
+            eq(true,rows.hasNext());
+            cancel[0] = true;
+            try { rows.next(); throw new AssertionError(); }
+            catch (RuntimeException e) { eq(stop,e); }
+        }
+        eq(ReadReport.Reason.FAILED,reader.report().reason);
+        cancel[0] = false;
+        expect(NullPointerException.class,() -> reader.cursor().transform(null),"transformer");
+        expect(NullPointerException.class,() -> reader.rows().transform(it -> null),"returned");
+        expect(IllegalArgumentException.class,() -> reader.rows().transform(it -> {
+            throw new IllegalArgumentException("factory");
+        }),"factory");
+        eq(ReadReport.Reason.FAILED,reader.report().reason);
+
+        for (Path file : Arrays.asList(csv,xlsx,xlsb)) {
+            RowBind<Base> input = RowBind.read(file,Base.class).sharedStrings(RowBind.Storage.DISK,0);
+            try (RowIterator<Base> rows = input.rows().transform(it -> new java.util.Iterator<Base>() {
+                Base pending;
+                public boolean hasNext() {
+                    while (pending == null && it.hasNext()) {
+                        Base row = it.next();
+                        if (row.id > 2) pending = row;
+                    }
+                    return pending != null;
+                }
+                public Base next() {
+                    if (!hasNext()) throw new java.util.NoSuchElementException();
+                    Base value = pending;
+                    pending = null;
+                    return value;
+                }
+            })) {
+                eq(3L,rows.next().id);
+                eq(false,rows.hasNext());
+            }
+            StringBuilder order = new StringBuilder();
+            RuntimeException failure = new RuntimeException("primary");
+            try (RowIterator<Base> rows = input.rows().transform(it -> new Broken(it,"A",order,failure))
+                    .transform(it -> new Broken(it,"B",order,failure))) {
+                rows.next();
+                throw new AssertionError();
+            } catch (RuntimeException e) {
+                eq(failure,e);
+                eq("BA",order.toString());
+                eq(2,e.getSuppressed().length);
+                eq("B",e.getSuppressed()[0].getMessage());
+                eq("A",e.getSuppressed()[1].getMessage());
+            }
+            eq(ReadReport.Reason.FAILED,input.report().reason);
+            try (RowIterator<Base> rows = input.rows().transform(it -> new Broken(it,"C",order,failure))) {
+                expect(java.io.UncheckedIOException.class,rows::close,"C");
+            }
+            eq("BAC",order.toString());
+            eq(1,input.read(1).size());
         }
     }
 

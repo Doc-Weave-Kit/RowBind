@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.Iterator;
 import java.util.NoSuchElementException;
+import java.util.Objects;
+import java.util.function.Function;
 
 /**
  * Single-threaded, closeable pull iterator. Always use try-with-resources.
@@ -11,11 +13,35 @@ import java.util.NoSuchElementException;
  * EOF is repeatable. Early close or failure invalidates further iteration.
  */
 public final class RowIterator<T> implements Iterator<T>, AutoCloseable {
-    private final RowCursor<T> cursor;
+    private final RowCursor<?> root;
+    private final RowCursor<T> source;
+    private final RowIterator<?> upstream;
+    private final Iterator<T> stage;
     private boolean ready, eof, closed;
 
     RowIterator(RowCursor<T> cursor) {
-        this.cursor = cursor;
+        root = source = cursor;
+        upstream = null;
+        stage = null;
+    }
+
+    private RowIterator(RowIterator<?> upstream, Iterator<T> stage) {
+        this.upstream = upstream;
+        this.root = upstream.root;
+        this.stage = stage;
+        source = null;
+    }
+
+    /** Invoke the factory once. Only consume and close the returned outermost iterator. */
+    public <R> RowIterator<R> transform(Function<? super Iterator<T>, ? extends Iterator<R>> factory) {
+        if (closed) throw new IllegalStateException("Iterator closed");
+        try {
+            Iterator<R> result = Objects.requireNonNull(factory, "transformer").apply(this);
+            return new RowIterator<>(this, Objects.requireNonNull(result, "returned iterator"));
+        } catch (RuntimeException | Error e) {
+            release(e);
+            throw e;
+        }
     }
 
     @Override public boolean hasNext() {
@@ -23,17 +49,21 @@ public final class RowIterator<T> implements Iterator<T>, AutoCloseable {
         if (closed) throw new IllegalStateException("Iterator closed");
         if (ready) return true;
         try {
-            ready = cursor.next();
+            if (stage == null) ready = source.advance(true);
+            else {
+                root.scan.checkpoint();
+                ready = stage.hasNext();
+            }
             if (!ready) {
                 eof = true;
                 close();
             }
             return ready;
         } catch (IOException e) {
-            closed = true;
+            closed = true; // advance already closed the source
             throw new UncheckedIOException(e);
         } catch (RuntimeException | Error e) {
-            closed = true;
+            release(e);
             throw e;
         }
     }
@@ -41,13 +71,40 @@ public final class RowIterator<T> implements Iterator<T>, AutoCloseable {
     @Override public T next() {
         if (!hasNext()) throw new NoSuchElementException("No more rows");
         ready = false;
-        return cursor.get();
+        try {
+            if (stage == null) return source.get();
+            root.scan.checkpoint();
+            return stage.next();
+        } catch (RuntimeException | Error e) {
+            release(e);
+            throw e;
+        }
     }
 
     @Override public void close() {
-        if (closed) return;
+        Throwable failure = release(null);
+        if (failure instanceof Error) throw (Error)failure;
+        if (failure instanceof RuntimeException) throw (RuntimeException)failure;
+        if (failure instanceof IOException) throw new UncheckedIOException((IOException)failure);
+        if (failure != null) throw new IllegalStateException("Iterator close failed",failure);
+    }
+
+    // Close downstream first. Keep the first failure, including on construction and EOF.
+    private Throwable release(Throwable failure) {
+        if (closed) return failure;
         closed = true;
-        try { cursor.close(); }
-        catch (IOException e) { throw new UncheckedIOException(e); }
+        try {
+            if (source != null) {
+                if (failure == null) source.close();
+                else source.fail(failure);
+            } else if (stage != upstream && stage instanceof AutoCloseable) {
+                ((AutoCloseable)stage).close();
+            }
+        } catch (Throwable cleanup) {
+            if (cleanup instanceof InterruptedException) Thread.currentThread().interrupt();
+            if (failure == null) failure = cleanup;
+            else if (failure != cleanup) failure.addSuppressed(cleanup);
+        }
+        return upstream == null ? failure : upstream.release(failure);
     }
 }

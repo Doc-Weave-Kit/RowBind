@@ -3,7 +3,7 @@
 ## Implementation progress
 
 1. **P0 cursor** implemented. CSV, StAX XLSX and BIFF12 XLSB already implement resumable RowSource.next through RowScan and RowCursor. Reused that engine unchanged. Existing boolean RowCursor.next()/get() cannot implement Iterator.next() without breaking callers. Use rows() for the closeable RowIterator. Configuration changes during a scan now fail fast. On Zulu JDK 8u452, sh verify.sh and mvn test (Ant runner) passed 330 checks each at 32 MiB including lookahead, EOF, limits, early close and deferred I/O failure.
-2. **P0 transform** pending.
+2. **P0 transform** implemented on cursor() and rows(). One factory per stage, source limit before expansion, cancellation on derived reads, reverse close with suppressed failures. See RecordSplitIterator in test sources. Zulu 8u452 sh verify.sh and mvn test passed 401 checks each at 32 MiB including filtered runs, empty tokens, once-per-source calculation, chained cleanup and cancellation.
 3. **P1 adapter** pending. No SQL Server configured.
 4. **P1 validation and guides** pending.
 

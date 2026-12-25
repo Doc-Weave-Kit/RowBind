@@ -1,7 +1,9 @@
 package io.github.chrislee0.rowbind;
 
 import java.io.*;
+import java.util.Iterator;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import javax.xml.stream.XMLStreamException;
 import static io.github.chrislee0.rowbind.ReadReport.Reason;
 
@@ -19,7 +21,19 @@ public final class RowCursor<T> implements Closeable {
         this.limit=limit;
         this.release=release;
     }
-    public boolean next() throws IOException { return advance(true); }
+    private boolean transferred;
+
+    public boolean next() throws IOException {
+        if (transferred) throw new IllegalStateException("Cursor ownership transferred");
+        return advance(true);
+    }
+
+    /** Transfer the remaining rows to one stateful transformation. */
+    public <R> RowIterator<R> transform(Function<? super Iterator<T>, ? extends Iterator<R>> factory) {
+        if (report != null || transferred) throw new IllegalStateException("Cursor closed or transferred");
+        transferred = true;
+        return new RowIterator<>(this).transform(factory);
+    }
     private Reason exhausted;
 
     boolean advance(boolean autoFinish) throws IOException {
