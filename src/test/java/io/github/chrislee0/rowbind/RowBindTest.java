@@ -65,7 +65,24 @@ public final class RowBindTest {
         for (Path path : Arrays.asList(csv,xlsx,xlsb)) {
             RowBind<Base> input = RowBind.read(path,Base.class).batchSize(2);
             List<List<Base>> saved = new ArrayList<>();
-            eq(3L,input.saveBatches(saved::add));
+            int[] calls = {0};
+            try (RowCursor<Long> ids = input.limit(1).cursor().map(row -> {
+                calls[0]++;
+                return row.id;
+            })) {
+                eq(true,ids.hasNext());
+                eq(true,ids.hasNext());
+                eq(0,calls[0]);
+                eq(1L,ids.next());
+                eq(false,ids.hasNext());
+                eq(1,calls[0]);
+            }
+            expect(NullPointerException.class,() -> input.cursor().map(null),"mapper");
+            try (RowCursor<Long> ids = input.cursor().map(row -> { throw new IllegalStateException("mapping"); })) {
+                expect(IllegalStateException.class,ids::next,"mapping");
+            }
+            eq(ReadReport.Reason.FAILED,input.report().reason);
+            eq(3L,input.limit(Long.MAX_VALUE).saveBatches(saved::add));
             eq(2,saved.size());
             eq(2,saved.get(0).size());
             eq(3L,saved.get(1).get(0).id);

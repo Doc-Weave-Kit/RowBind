@@ -35,6 +35,17 @@ public final class RowCursor<T> implements Iterator<T>, AutoCloseable {
     /** Source counters, including any prefetched row, before filtering or expansion. */
     public ReadReport report() { return root.report(); }
 
+    /** Map one input to one output without building a collection. Transfers ownership like transform. */
+    public <R> RowCursor<R> map(Function<? super T, ? extends R> mapper) {
+        return transform(input -> {
+            Objects.requireNonNull(mapper,"mapper");
+            return new Iterator<R>() {
+                public boolean hasNext() { return input.hasNext(); }
+                public R next() { return mapper.apply(input.next()); }
+            };
+        });
+    }
+
     /** Invoke the factory once. Only consume and close the returned outermost iterator. */
     public <R> RowCursor<R> transform(Function<? super Iterator<T>, ? extends Iterator<R>> factory) {
         if (closed) throw new IllegalStateException("Iterator closed");
