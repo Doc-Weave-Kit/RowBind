@@ -1,0 +1,175 @@
+# File import guide
+
+[简体中文](IMPORT-GUIDE.zh-CN.md) · [Reader reference](API.md) · [SQL Server adapter](../rowbind-mssql/README.md)
+
+| Use case | Declare only | Main call | Transaction owner |
+| --- | --- | --- | --- |
+| Read and save with MyBatis, JPA, JDBC or a service | `rowbind` | `reader.saveBatches(5000, mapper::insertBatch)` | Application |
+| Stream to SQL Server with a dedicated local connection | `rowbind-mssql` | `copy.write(pool, reader, mapper)` | RowBind, one commit per file by default |
+| Stream to SQL Server in an existing transaction | `rowbind-mssql` | `copy.write(conn, reader, mapper)` | Connection owner or transaction manager |
+
+Both paths share CSV, XLSX and XLSB parsers, field conversion and cancellation checks. Use the same Java 8 DTO and UTF-8 sample for both examples. For workbooks, optionally add `.sheet("Import")` after `read(file)`. Use one reader per thread.
+
+```csv
+Record ID,Owner,Due Date
+101,Chris,2026-12-25T09:30:00
+102,李明,
+```
+
+## 1. Read and save batches
+
+Run `mvn clean install` at the repository root when building from source. Add the following application dependency.
+
+```xml
+<dependency>
+    <groupId>io.github.doc-weave-kit</groupId>
+    <artifactId>rowbind</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+</dependency>
+```
+
+Core neither resolves nor loads the SQL Server driver. The root build leaves the adapter out. To trace a driver supplied by another dependency, run `mvn dependency:tree -Dincludes=com.microsoft.sqlserver:mssql-jdbc`. Run `sh verify-core.sh` to build with an empty Maven cache, check for unexpected driver resolution and compile and run an application with just the core JAR.
+
+Save as `BatchImport.java`. Supply your implementation of `Mapper` or substitute your own mapper interface.
+
+```java
+import io.github.chrislee0.rowbind.RowBind;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.sql.SQLException;
+import java.time.LocalDateTime;
+import java.util.List;
+
+public final class BatchImport {
+    public static final class Record {
+        public Long recordId;
+        public String owner;
+        public LocalDateTime dueDate;
+    }
+
+    public interface Mapper {
+        int insertBatch(List<Record> rows) throws SQLException;
+    }
+
+    public static RowBind<Record> read(Path file) {
+        return RowBind.read(file, Record.class)
+                .map("recordId", "Record ID", "ID")
+                .map("owner", "Owner")
+                .map("dueDate", "Due Date");
+    }
+
+    public static long run(Path file, Mapper mapper) throws IOException, SQLException {
+        return read(file).saveBatches(5000, mapper::insertBatch);
+    }
+}
+```
+
+- Preview with `read(file).read(10)`. Saving starts again at the beginning. Avoid `readAll()` on large files. Explicit mappings require the header. Empty cells may still yield null. Declare just the fields you need.
+- `saveBatches` delivers distinct nonempty lists synchronously. With 12,001 accepted rows this delivers 5,000, 5,000 and 2,001. Alternatively use `reader.batchSize(5000).saveBatches(mapper::insertBatch)`. The default is 1,000. Keeping old lists grows memory usage.
+- A checked writer exception stops the scan and propagates unchanged. A method reference's return value is discarded, including int or boolean. Check affected rows in your callback and throw if required. A successful call returns the delivered count. For a normal early stop, use `forEachBatch` and return false after the last wanted batch.
+- The application handles SQL execution, ORM flushing, commits, rollbacks and retries. A later failure leaves committed batches in place. For full refreshes, consider verifying counts and rejected rows in a staging table before publishing.
+
+## 2. Stream with SQL Server Bulk Copy
+
+Run `mvn clean install` then `mvn -f rowbind-mssql/pom.xml clean install` from the root. Applications using Bulk Copy can declare just the adapter.
+
+```xml
+<dependency>
+    <groupId>io.github.doc-weave-kit</groupId>
+    <artifactId>rowbind-mssql</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+</dependency>
+```
+
+This brings in core and `mssql-jdbc:13.6.2.jre8`. Align an existing driver version through a direct dependency or `dependencyManagement`. For container drivers, verify class loading, connection wrappers and enlistment. Explicit Bulk Copy works independently of `useBulkCopyForBatchInsert`.
+
+The target must already exist. This example DDL illustrates a clustered columnstore index (CCI) in a test database. The writer appends rows and never creates, truncates or switches tables.
+
+```sql
+CREATE TABLE dbo.ImportTemp (
+    recordId bigint NOT NULL,
+    owner nvarchar(100) NULL,
+    dueDate datetime2(3) NULL,
+    INDEX CCI_ImportTemp CLUSTERED COLUMNSTORE
+);
+```
+
+Compile `BulkImport.java` alongside `BatchImport.java` above. Call `BulkImport.run(file, pool)`. Use trusted table and column names.
+
+```java
+import io.github.chrislee0.rowbind.mssql.RowBindBulkCopy;
+import static io.github.chrislee0.rowbind.mssql.BulkColumn.*;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import javax.sql.DataSource;
+
+public final class BulkImport {
+    private static final RowBindBulkCopy COPY = RowBindBulkCopy.into("dbo.ImportTemp")
+            .columns(bigint("recordId"), nvarchar("owner", 100), datetime2("dueDate", 3))
+            .batchSize(262144)
+            .timeoutSeconds(600)
+            .keepNulls(true)
+            .tableLock(false);
+
+    private static Object[] values(BatchImport.Record row) {
+        if (row.recordId == null) throw new IllegalArgumentException("Missing Record ID");
+        return new Object[] { row.recordId, row.owner,
+                row.dueDate == null ? null : Timestamp.valueOf(row.dueDate) };
+    }
+
+    public static long run(Path file, DataSource pool) throws IOException, SQLException {
+        return COPY.write(pool, BatchImport.read(file), BulkImport::values);
+    }
+
+    public static long inTransaction(Path file, Connection conn) throws IOException, SQLException {
+        return COPY.write(conn, BatchImport.read(file), BulkImport::values);
+    }
+}
+```
+
+**Mapping.** Match `Object[]` positions to `columns` in order. One-based ordinals map to destination names regardless of physical table order. Supply a fresh array for each output. Use Long for bigint, up to 100 UTF-16 units for nvarchar(100) and a millisecond-aligned Timestamp for datetime2(3). The example converts LocalDateTime explicitly. Excess precision fails validation. Use null for SQL NULL. Check the actual schema, collation and nullability on the server.
+
+**Transactions.** The configuration is immutable. Chain or retain the result of each option. Reuse the configuration across imports with independent cursors and driver instances.
+
+| Call | Behavior |
+| --- | --- |
+| `COPY.write(pool, reader, mapper)` | Dedicated local connection only. Empty input returns zero without acquiring a connection. Disables auto-commit, commits on success, attempts rollback on write failure and closes the connection. |
+| `COPY.commitEvery(524288).write(pool, reader, mapper)` | Commit each 524,288 output rows and the final partial window. Previous commits survive later failures. |
+| `COPY.write(conn, reader, mapper)` | Leaves auto-commit, commit, rollback and closing to the caller. Rejects `commitEvery`. Establish an outer transaction first for atomicity. |
+
+`write` consumes and closes the cursor. Its return value counts output rows. With Connection, completion still depends on the outer transaction. After a lost commit acknowledgement, reconcile staging and checkpoints before any replay. Test Liberty or JTA connection wrappers with your driver. Avoid local commits in managed transactions and blind unwrapping.
+
+**Batching and memory.** The example spells out the defaults. `batchSize(262144)` controls driver batches without accumulating 262,144 objects in RowBind. `commitEvery` sets transaction boundaries and `reader.limit(n)` counts accepted source rows before splitting. For CCI, tune against actual partitioning, tail batches, rowgroup states and log usage. Measure database performance separately.
+
+### One source row to many outputs
+
+Use a mapping function or `reader.cursor().map(BulkImport::values)` for one-to-one conversion. For filtering, expansion and stateful calculations, use `transform`. Copy or replace the [sample iterator](../src/test/java/io/github/chrislee0/rowbind/RecordSplitIterator.java) from test sources. This fragment targets a separate table named `dbo.ImportItems`.
+
+```java
+RowBindBulkCopy items = RowBindBulkCopy.into("dbo.ImportItems")
+        .columns(integer("recordId"), nvarchar("itemId", 64), nvarchar("calculated", 100));
+long written = items.write(pool, RowBind.read(file, RecordSplitIterator.SourceRecord.class)
+        .cursor().transform(RecordSplitIterator::new));
+```
+
+One factory call creates a single iterator per scan. The example computes shared values once per source and emits one ID at a time without a child list. A commit window can divide the IDs of one input, so the source count alone cannot resume a partially committed load.
+
+### Driver calls and caching
+
+| Method | Work |
+| --- | --- |
+| `next()` | Advance one output, check width, types, lengths and precision once, retain the current array. |
+| `getRowData()` | O(1) access to that array. Repeated calls skip copying, conversion and validation. Fails before the first advance, after failure and at EOF. |
+| `getColumnOrdinals()` and metadata | Share immutable ordinals and column definitions across writes of one configuration. Index directly by ordinal. Register mappings per Bulk Copy instance. |
+| `varchar` validation | Reuse a per-column encoder and character and byte buffers within each output window. Mutable state stays local. `nvarchar` uses string length. |
+
+[Offline measurements](../benchmarks/README.md) show a drop from 276.8 to 40 allocated bytes per row for UTF-8 varchar. Nvarchar stayed at 40. Actual call counts vary by driver. For custom driver options, use [IteratorBulkData](../rowbind-mssql/README.md) directly and close the cursor yourself.
+
+### Failures, cancellation and acceptance
+
+Throw from `cancellationCheck(Runnable)` on the reader to cancel. File I/O errors during iteration surface as UncheckedIOException. Blocked JDBC calls need driver timeouts or supported cancellation. `reader.report()` measures source rows. Verify commits separately. With parallel imports, use independent connections and publish only after all workers stop and results reconcile.
+
+Java 8 offline checks have run. **Live SQL Server, CCI rowgroups, database rollback and Liberty pooling remain unverified.** Set `ROWBIND_SQLSERVER_TEST_URL` for a disposable database and follow the [integration instructions](../rowbind-mssql/README.md#verification).
