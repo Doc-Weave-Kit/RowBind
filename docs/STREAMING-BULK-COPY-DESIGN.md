@@ -5,7 +5,7 @@
 1. **P0 cursor** implemented. CSV, StAX XLSX and BIFF12 XLSB already implement resumable RowSource.next through RowScan. Reused that engine. Configuration changes during a scan now fail fast. On Zulu JDK 8u452, sh verify.sh and mvn test (Ant runner) passed 330 checks each at 32 MiB including lookahead, EOF, limits, early close and deferred I/O failure.
 2. **P0 transform** implemented on cursor(). One factory per stage, source limit before expansion, cancellation on derived reads, reverse close with suppressed failures. See RecordSplitIterator in test sources. Zulu 8u452 sh verify.sh and mvn test passed 401 checks each at 32 MiB including filtered runs, empty tokens, once-per-source calculation, chained cleanup and cancellation.
    - **API revision after P0** (breaking change authorized). One public RowCursor implements Iterator and AutoCloseable. Replace boolean next()/get() with hasNext()/next(). Removed the interim rows()/RowIterator bridge. ScanSession retains checked I/O for callbacks. Repeated sh verify.sh and Maven test phase on Java 8, both passed 401 checks.
-3. **P1 adapter** pending. No SQL Server configured.
+3. **P1 adapter** implemented as the independent [rowbind-mssql](../rowbind-mssql/README.md) Maven artifact. Core mvn test passed 401 checks. Inspected ISQLServerBulkData with javap and reviewed Microsoft driver code for temporal and string handling. On Zulu 8u452, mvn -f rowbind-mssql/pom.xml clean test -Dmssql.version=VERSION passed 53 offline checks each for 12.8.1.jre8, 13.2.1.jre8 and 13.6.2.jre8. Window limits count output rows. SQL Server and Liberty integration unverified.
 4. **P1 validation and guides** pending.
 
 The sections below retain the original design requirements and illustrative signatures.
