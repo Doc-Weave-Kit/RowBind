@@ -1,6 +1,8 @@
 # Pull-based cursors and streaming SQL Server Bulk Copy
 
-Status: proposed implementation plan / Work handoff. No implementation is implied by this document.
+## Reconciliation log
+
+- 2026-12-26. Unpublished stress tests and benchmark saved on the feature branch at 08610bb. PR #1 already integrated the synchronous streaming engine. Verified ancestry and zero outstanding PRs. Remote ref cleanup is pending authenticated deletion. On main, Java 8 sh verify.sh and Maven test passed 262 checks.
 
 ## Goal and constraints
 
