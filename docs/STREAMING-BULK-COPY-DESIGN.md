@@ -2,8 +2,9 @@
 
 ## Implementation progress
 
-1. **P0 cursor** implemented. CSV, StAX XLSX and BIFF12 XLSB already implement resumable RowSource.next through RowScan and RowCursor. Reused that engine unchanged. Existing boolean RowCursor.next()/get() cannot implement Iterator.next() without breaking callers. Use rows() for the closeable RowIterator. Configuration changes during a scan now fail fast. On Zulu JDK 8u452, sh verify.sh and mvn test (Ant runner) passed 330 checks each at 32 MiB including lookahead, EOF, limits, early close and deferred I/O failure.
-2. **P0 transform** implemented on cursor() and rows(). One factory per stage, source limit before expansion, cancellation on derived reads, reverse close with suppressed failures. See RecordSplitIterator in test sources. Zulu 8u452 sh verify.sh and mvn test passed 401 checks each at 32 MiB including filtered runs, empty tokens, once-per-source calculation, chained cleanup and cancellation.
+1. **P0 cursor** implemented. CSV, StAX XLSX and BIFF12 XLSB already implement resumable RowSource.next through RowScan. Reused that engine. Configuration changes during a scan now fail fast. On Zulu JDK 8u452, sh verify.sh and mvn test (Ant runner) passed 330 checks each at 32 MiB including lookahead, EOF, limits, early close and deferred I/O failure.
+2. **P0 transform** implemented on cursor(). One factory per stage, source limit before expansion, cancellation on derived reads, reverse close with suppressed failures. See RecordSplitIterator in test sources. Zulu 8u452 sh verify.sh and mvn test passed 401 checks each at 32 MiB including filtered runs, empty tokens, once-per-source calculation, chained cleanup and cancellation.
+   - **API revision after P0** (breaking change authorized). One public RowCursor implements Iterator and AutoCloseable. Replace boolean next()/get() with hasNext()/next(). Removed the interim rows()/RowIterator bridge. ScanSession retains checked I/O for callbacks. Repeated sh verify.sh and Maven test phase on Java 8, both passed 401 checks.
 3. **P1 adapter** pending. No SQL Server configured.
 4. **P1 validation and guides** pending.
 
@@ -11,7 +12,7 @@ The sections below retain the original design requirements and illustrative sign
 
 ## Goal and constraints
 
-Enable large CSV, XLSX and XLSB imports into SQL Server (including clustered columnstore indexes, CCI) with bounded Java heap usage. Support arbitrary stateful row transformations (zero, one or many output rows per source row) without requiring an intermediate List or a new child iterator per source row. Preserve Java 8 compatibility and zero third-party dependencies in RowBind core. MSSQL integration must be optional and isolated. Preserve existing public API and behavior.
+Enable large CSV, XLSX and XLSB imports into SQL Server (including clustered columnstore indexes, CCI) with bounded Java heap usage. Support arbitrary stateful row transformations (zero, one or many output rows per source row) without requiring an intermediate List or a new child iterator per source row. Preserve Java 8 compatibility and zero third-party dependencies in RowBind core. MSSQL integration must be optional and isolated. Keep callback semantics. The cursor migration above supersedes the original compatibility constraint.
 
 Representative workload: large files up to 800,000 source rows each, expensive independent per-row matching/calculation, sometimes multiple output rows per source row. Use synthetic data only in repository examples; no production data or credentials.
 

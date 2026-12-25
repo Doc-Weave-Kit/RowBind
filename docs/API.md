@@ -18,8 +18,8 @@ class Import {
                 if (stop.get()) throw new CancellationException();
             });
         try (RowCursor<RowView> rows = input.cursor()) {
-            while (rows.next()) {
-                RowView row = rows.get();
+            while (rows.hasNext()) {
+                RowView row = rows.next();
                 long id = row.longValue(0);
                 String name = row.text(1);
                 // Bind these values to the current database record here.
@@ -35,7 +35,7 @@ For SQL Server Bulk Copy implement the driver's ISQLServerBulkData adapter in th
 
 ## Lifetime and termination
 
-- `RowBind.read(path, Type.class)` and `RowBind.raw(path)` support cursor, forEach, forEachBatch, read(n) and readAll. A cursor starts before the first row. Call get only after next returned true. Closing is idempotent. Limit counts accepted nonempty rows. Callback false stops normally. A batch callback receives its own list, including the last partial batch.
+- `RowBind.read(path, Type.class)` and `RowBind.raw(path)` support cursor, forEach, forEachBatch, read(n) and readAll. A cursor starts before the first row. Call next() after hasNext() returns true. Closing is idempotent. Limit counts accepted nonempty rows. Callback false stops normally. A batch callback receives its own list, including the last partial batch.
 - Raw views expire at the next advance or close. Call `snapshot()` to retain one. Batches and materialized results already own raw snapshots. Beans are distinct. readAll consumes memory proportional to results unless limited.
 - RowView exposes headers, number, size, kind, text, longValue, decimal, booleanValue and dateTime. Physical row numbers are one-based. Cells are zero-based. A missing cell has no source value. Excel BLANK is present without a value. STRING may be empty. CSV fields are text. Bean mapping skips empty values and preserves existing field defaults. Fully empty records are skipped.
 - The single cancellation API is `cancellationCheck(Runnable)`. A caller decides whether to inspect interrupt state and which unchecked exception to throw. Checks run during input, row and wide-column processing, shared strings and batches. A thrown check escapes all row policies. A blocked read, application callback or JDBC call may delay shutdown. Use a separate supported unblock mechanism in the application.

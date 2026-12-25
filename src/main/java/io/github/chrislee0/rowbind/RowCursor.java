@@ -1,96 +1,113 @@
 package io.github.chrislee0.rowbind;
 
-import java.io.*;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.Iterator;
-import java.util.function.Consumer;
+import java.util.NoSuchElementException;
+import java.util.Objects;
 import java.util.function.Function;
-import javax.xml.stream.XMLStreamException;
-import static io.github.chrislee0.rowbind.ReadReport.Reason;
 
-/** Forward-only. Use try-with-resources for early exits. */
-public final class RowCursor<T> implements Closeable {
-    final RowScan<T> scan;
-    private final RowSource source;
-    private final long limit;
-    private final Consumer<ReadReport> release;
-    private ReadReport report;
+/**
+ * Single-threaded, closeable pull iterator. Always use try-with-resources.
+ * A successful hasNext may advance the parser and expire the previous raw view.
+ * EOF is repeatable. Early close or failure invalidates further iteration.
+ */
+public final class RowCursor<T> implements Iterator<T>, AutoCloseable {
+    private final ScanSession<?> root;
+    private final ScanSession<T> source;
+    private final RowCursor<?> upstream;
+    private final Iterator<T> stage;
+    private boolean ready, eof, closed;
 
-    RowCursor(RowScan<T> scan, RowSource source, long limit, Consumer<ReadReport> release) {
-        this.scan=scan;
-        this.source=source;
-        this.limit=limit;
-        this.release=release;
-    }
-    private boolean transferred;
-
-    public boolean next() throws IOException {
-        if (transferred) throw new IllegalStateException("Cursor ownership transferred");
-        return advance(true);
+    RowCursor(ScanSession<T> cursor) {
+        root = source = cursor;
+        upstream = null;
+        stage = null;
     }
 
-    /** Transfer the remaining rows to one stateful transformation. */
-    public <R> RowIterator<R> transform(Function<? super Iterator<T>, ? extends Iterator<R>> factory) {
-        if (report != null || transferred) throw new IllegalStateException("Cursor closed or transferred");
-        transferred = true;
-        return new RowIterator<>(this).transform(factory);
+    private RowCursor(RowCursor<?> upstream, Iterator<T> stage) {
+        this.upstream = upstream;
+        this.root = upstream.root;
+        this.stage = stage;
+        source = null;
     }
-    private Reason exhausted;
 
-    boolean advance(boolean autoFinish) throws IOException {
-        if (report != null) return false;
+    /** Source counters, including any prefetched row, before filtering or expansion. */
+    public ReadReport report() { return root.report(); }
+
+    /** Invoke the factory once. Only consume and close the returned outermost iterator. */
+    public <R> RowCursor<R> transform(Function<? super Iterator<T>, ? extends Iterator<R>> factory) {
+        if (closed) throw new IllegalStateException("Iterator closed");
         try {
-            if (scan.accepted >= limit) {
-                exhausted = Reason.LIMIT;
-                if (autoFinish) finish(exhausted);
-                return false;
-            }
-            while (true) {
-                scan.reset();
-                scan.checkpoint();
-                long row = source.next(scan);
-                if (row < 0) {
-                    scan.complete();
-                    exhausted = Reason.COMPLETED;
-                    if (autoFinish) finish(exhausted);
-                    return false;
-                }
-                if (scan.end(row)) return true;
-            }
-        } catch (XMLStreamException e) {
-            IOException failure = new IOException("Invalid XML: "+e.getMessage(),e);
-            fail(scan.cancelled == null ? failure : scan.cancelled);
-            if (scan.cancelled != null) throw scan.cancelled;
-            throw failure;
-        } catch (IOException | RuntimeException | Error e) {
-            if (scan.cancelled != null && scan.cancelled != e) {
-                fail(scan.cancelled);
-                throw scan.cancelled;
-            }
-            fail(e);
+            Iterator<R> result = Objects.requireNonNull(factory, "transformer").apply(this);
+            return new RowCursor<>(this, Objects.requireNonNull(result, "returned iterator"));
+        } catch (RuntimeException | Error e) {
+            release(e);
             throw e;
         }
     }
-    void completeBatch(boolean more) throws IOException {
-        finish(more ? exhausted : Reason.CALLBACK_STOP);
-    }
-    void fail(Throwable e) {
-        try { finish(Reason.FAILED); }
-        catch (IOException | RuntimeException | Error cleanup) { if (cleanup != e) e.addSuppressed(cleanup); }
-    }
-    public T get() {
-        if (scan.current == null) throw new IllegalStateException("No current row");
-        return scan.current;
-    }
-    public ReadReport report() { return report == null ? new ReadReport(scan,Reason.READING) : report; }
-    void finish(Reason reason) throws IOException {
-        if (report != null) return;
-        scan.reset();
-        try { if (source != null) source.close(); }
-        catch (IOException | RuntimeException | Error e) { reason = Reason.FAILED; throw e; }
-        finally {
-            report = new ReadReport(scan,reason);
-            release.accept(report);
+
+    @Override public boolean hasNext() {
+        if (eof) return false;
+        if (closed) throw new IllegalStateException("Iterator closed");
+        if (ready) return true;
+        try {
+            if (stage == null) ready = source.advance(true);
+            else {
+                root.scan.checkpoint();
+                ready = stage.hasNext();
+            }
+            if (!ready) {
+                eof = true;
+                close();
+            }
+            return ready;
+        } catch (IOException e) {
+            closed = true; // advance already closed the source
+            throw new UncheckedIOException(e);
+        } catch (RuntimeException | Error e) {
+            release(e);
+            throw e;
         }
     }
-    @Override public void close() throws IOException { finish(Reason.CLOSED); }
+
+    @Override public T next() {
+        if (!hasNext()) throw new NoSuchElementException("No more rows");
+        ready = false;
+        try {
+            if (stage == null) return source.get();
+            root.scan.checkpoint();
+            return stage.next();
+        } catch (RuntimeException | Error e) {
+            release(e);
+            throw e;
+        }
+    }
+
+    @Override public void close() {
+        Throwable failure = release(null);
+        if (failure instanceof Error) throw (Error)failure;
+        if (failure instanceof RuntimeException) throw (RuntimeException)failure;
+        if (failure instanceof IOException) throw new UncheckedIOException((IOException)failure);
+        if (failure != null) throw new IllegalStateException("Iterator close failed",failure);
+    }
+
+    // Close downstream first. Keep the first failure, including on construction and EOF.
+    private Throwable release(Throwable failure) {
+        if (closed) return failure;
+        closed = true;
+        try {
+            if (source != null) {
+                if (failure == null) source.close();
+                else source.fail(failure);
+            } else if (stage != upstream && stage instanceof AutoCloseable) {
+                ((AutoCloseable)stage).close();
+            }
+        } catch (Throwable cleanup) {
+            if (cleanup instanceof InterruptedException) Thread.currentThread().interrupt();
+            if (failure == null) failure = cleanup;
+            else if (failure != cleanup) failure.addSuppressed(cleanup);
+        }
+        return upstream == null ? failure : upstream.release(failure);
+    }
 }

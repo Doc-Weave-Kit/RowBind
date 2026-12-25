@@ -341,7 +341,7 @@ public final class RowBind<T> {
     public long forEachBatch(int size, Predicate<? super List<T>> action) throws IOException {
         if (size < 1) throw new IllegalArgumentException("Batch size must be positive");
         Objects.requireNonNull(action);
-        try (RowCursor<T> cursor = cursor()) {
+        try (ScanSession<T> cursor = open(limit)) {
             try {
                 List<T> batch = new ArrayList<>(Math.min(size,8192));
                 while (cursor.advance(false)) {
@@ -363,7 +363,7 @@ public final class RowBind<T> {
         }
     }
 
-    private boolean deliver(RowCursor<T> cursor, List<T> batch, Predicate<? super List<T>> action) {
+    private boolean deliver(ScanSession<T> cursor, List<T> batch, Predicate<? super List<T>> action) {
         cursor.scan.checkpoint();
         boolean more = action.test(batch);
         cursor.scan.checkpoint();
@@ -378,11 +378,9 @@ public final class RowBind<T> {
     }
 
     /** Open a single-pass iterator. A raw view expires on the next lookahead or close. */
-    public RowIterator<T> rows() throws IOException { return new RowIterator<>(cursor()); }
+    public RowCursor<T> cursor() throws IOException { return new RowCursor<>(open(limit)); }
 
-    public RowCursor<T> cursor() throws IOException { return open(limit); }
-
-    private RowCursor<T> open(long maximum) throws IOException {
+    private ScanSession<T> open(long maximum) throws IOException {
         if (reading) throw new IllegalStateException("Recursive read on the same reader");
         reading = true;
         last = null;
@@ -391,7 +389,7 @@ public final class RowBind<T> {
             scan.checkpoint();
             RowSource source = maximum == 0 ? null : format == Format.CSV
                 ? new Csv(file,charset,scan) : Excel.open(file,format==Format.XLSB,sheetIndex,sheetName,scan);
-            return new RowCursor<>(scan,source,maximum,report -> { last=report; reading=false; });
+            return new ScanSession<>(scan,source,maximum,report -> { last=report; reading=false; });
         } catch (IOException | RuntimeException | Error e) {
             reading = false;
             if (scan.cancelled != null) throw scan.cancelled;
@@ -399,8 +397,8 @@ public final class RowBind<T> {
         }
     }
     private long scan(long maximum, Predicate<? super T> action) throws IOException {
-        try (RowCursor<T> cursor = open(maximum)) {
-            while (cursor.next()) {
+        try (ScanSession<T> cursor = open(maximum)) {
+            while (cursor.advance(true)) {
                 boolean more;
                 try { more = action.test(cursor.get()); }
                 catch (RuntimeException | Error ex) { cursor.fail(ex); throw ex; }

@@ -18,8 +18,8 @@ class Import {
                 if (stop.get()) throw new CancellationException();
             });
         try (RowCursor<RowView> rows = input.cursor()) {
-            while (rows.next()) {
-                RowView row = rows.get();
+            while (rows.hasNext()) {
+                RowView row = rows.next();
                 long id = row.longValue(0);
                 String name = row.text(1);
                 // 在此把当前行绑定到数据库记录。
@@ -35,7 +35,7 @@ class Import {
 
 ## 数据生命周期
 
-- `RowBind.read(path, Type.class)` 与 `RowBind.raw(path)` 都支持 cursor、forEach、forEachBatch、read(n)、readAll。仅当 next 返回 true 后才能 get。可以重复关闭。limit 只计接收的非空行。回调返回 false 正常停止，每批为独立列表，最后一批允许不足。
+- `RowBind.read(path, Type.class)` 与 `RowBind.raw(path)` 都支持 cursor、forEach、forEachBatch、read(n)、readAll。用 hasNext() 判断是否还有数据，用 next() 获取该行。可以重复关闭。limit 只计接收的非空行。回调返回 false 正常停止，每批为独立列表，最后一批允许不足。
 - RowView 在下一次推进或关闭后失效。需保留时调用 `snapshot()`。批次和全量返回值已经持有快照。每行创建独立对象。未限制行数时 readAll 内存随结果增长。
 - 用 headers、number、size、kind、text、decimal、longValue、booleanValue、dateTime 读取原始内容。行号从 1 开始，列下标从 0 开始。MISSING 表示缺失，BLANK 表示 Excel 明确的空单元格，STRING 可以是空字符串。CSV 单元格保留文本。对象映射跳过空值并保留初始化值，完全空行跳过。
 - 取消只通过 `cancellationCheck(Runnable)`。中断判断、状态和异常由调用方定义。输入、行列、共享字符串和批次处理中检查，取消异常不进入行错误策略。阻塞 I/O、业务回调和 JDBC 调用可能延迟退出。
