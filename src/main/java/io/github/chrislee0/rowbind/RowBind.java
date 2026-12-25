@@ -333,14 +333,37 @@ public final class RowBind<T> {
         return scan(limit, Objects.requireNonNull(action));
     }
 
+    /** Save all accepted rows using the configured batch size. */
+    public <E extends Exception> long saveBatches(BatchWriter<T,E> writer) throws IOException, E {
+        return saveBatches(batchSize,writer);
+    }
+
+    /** Deliver distinct, nonempty batches, including the final partial batch, to a caller-owned sink. */
+    public <E extends Exception> long saveBatches(int size, BatchWriter<T,E> writer) throws IOException, E {
+        Objects.requireNonNull(writer,"writer");
+        return this.<E>scanBatches(size,batch -> {
+            writer.write(batch);
+            return true;
+        });
+    }
+
     public long forEachBatch(Predicate<? super List<T>> action) throws IOException {
         return forEachBatch(batchSize, action);
     }
 
     /** Delivers distinct lists, including a final partial batch on success or limit. */
     public long forEachBatch(int size, Predicate<? super List<T>> action) throws IOException {
-        if (size < 1) throw new IllegalArgumentException("Batch size must be positive");
         Objects.requireNonNull(action);
+        return scanBatches(size,action::test);
+    }
+
+    @FunctionalInterface
+    private interface BatchAction<T,E extends Exception> {
+        boolean test(List<T> batch) throws E;
+    }
+
+    private <E extends Exception> long scanBatches(int size, BatchAction<T,E> action) throws IOException, E {
+        if (size < 1) throw new IllegalArgumentException("Batch size must be positive");
         try (ScanSession<T> cursor = open(limit)) {
             try {
                 List<T> batch = new ArrayList<>(Math.min(size,8192));
@@ -355,7 +378,7 @@ public final class RowBind<T> {
                     }
                 }
                 cursor.completeBatch(batch.isEmpty() || deliver(cursor,batch,action));
-            } catch (RuntimeException | Error e) {
+            } catch (Exception | Error e) {
                 cursor.fail(e);
                 throw e;
             }
@@ -363,7 +386,7 @@ public final class RowBind<T> {
         }
     }
 
-    private boolean deliver(ScanSession<T> cursor, List<T> batch, Predicate<? super List<T>> action) {
+    private <E extends Exception> boolean deliver(ScanSession<T> cursor, List<T> batch, BatchAction<T,E> action) throws E {
         cursor.scan.checkpoint();
         boolean more = action.test(batch);
         cursor.scan.checkpoint();

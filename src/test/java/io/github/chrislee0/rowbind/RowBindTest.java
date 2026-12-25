@@ -51,12 +51,38 @@ public final class RowBindTest {
             streaming(csv,xlsx,xlsb);
             iterators(csv,xlsx,xlsb);
             transforms(csv,xlsx,xlsb);
+            saveBatches(csv,xlsx,xlsb);
             emptyInputs(csv,xlsx,xlsb);
             System.out.println(checks + " checks passed");
         } finally {
             Files.deleteIfExists(csv);
             Files.deleteIfExists(xlsx);
             Files.deleteIfExists(xlsb);
+        }
+    }
+
+    private static void saveBatches(Path csv, Path xlsx, Path xlsb) throws Exception {
+        for (Path path : Arrays.asList(csv,xlsx,xlsb)) {
+            RowBind<Base> input = RowBind.read(path,Base.class).batchSize(2);
+            List<List<Base>> saved = new ArrayList<>();
+            eq(3L,input.saveBatches(saved::add));
+            eq(2,saved.size());
+            eq(2,saved.get(0).size());
+            eq(3L,saved.get(1).get(0).id);
+            eq(ReadReport.Reason.COMPLETED,input.report().reason);
+            List<RowView> raw = new ArrayList<>();
+            eq(2L,RowBind.raw(path).limit(2).saveBatches(1,raw::addAll));
+            eq(1L,raw.get(0).longValue(0));
+            IOException failure = new IOException("writer failure");
+            try {
+                input.saveBatches(2,batch -> { if (batch.size() == 1) throw failure; });
+                throw new AssertionError();
+            } catch (IOException e) { eq(failure,e); }
+            eq(ReadReport.Reason.FAILED,input.report().reason);
+            eq(1L,input.limit(1).saveBatches(5,batch -> eq(1,batch.size())));
+            eq(ReadReport.Reason.LIMIT,input.report().reason);
+            eq(0L,input.limit(0).saveBatches(batch -> { throw new AssertionError(); }));
+            expect(IllegalArgumentException.class,() -> input.saveBatches(0,saved::add),"positive");
         }
     }
 
