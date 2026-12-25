@@ -176,7 +176,9 @@ final class SqlServerChecks {
                         .cancellationCheck(() -> {
                             if (Thread.currentThread().isInterrupted()) throw new CancellationException();
                         }).cursor().transform(it -> stage[0] = new IdRows(it))) {
-                    write(c,"#rb_cci",new IteratorBulkData(rows,IDS),n);
+                    long sent = RowBindBulkCopy.into("#rb_cci").columns(IDS).batchSize(n)
+                            .timeoutSeconds(120).write(c,rows);
+                    if (sent != n) throw new AssertionError("Unexpected write count " + sent);
                     c.commit();
                 } catch (Exception | Error e) {
                     try { c.rollback(); } catch (SQLException rollback) { e.addSuppressed(rollback); }
