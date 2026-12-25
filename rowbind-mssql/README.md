@@ -2,7 +2,21 @@
 
 From the repository root, run `mvn clean install` then `mvn -f rowbind-mssql/pom.xml clean install`. Applications using Bulk Copy can depend on `io.github.doc-weave-kit:rowbind-mssql:0.1.0-SNAPSHOT` alone. It brings in core and Microsoft JDBC 13.6.2.jre8. Ordinary readers use only `rowbind`, which has no dependency on this artifact or the driver. To test another driver, add `-Dmssql.version=12.8.1.jre8` to the adapter build. Align the driver's version in the application too. No URL switch is required for explicit bulk copy.
 
-## External transaction
+## Start with RowBindBulkCopy
+
+See the [file import guide](../docs/IMPORT-GUIDE.md) or [中文导入指南](../docs/IMPORT-GUIDE.zh-CN.md) for complete examples. With static imports from BulkColumn and an existing reader, use the following pattern.
+
+```java
+RowBindBulkCopy copy = RowBindBulkCopy.into("dbo.Users")
+        .columns(bigint("id"), nvarchar("name", 100));
+long sent = copy.write(pool, reader, user -> new Object[] { user.id, user.name });
+```
+
+A dedicated local DataSource defaults to one transaction for the file. Chain `.commitEvery(n)` for independent output windows. A borrowed Connection keeps its transaction settings and rejects `commitEvery`. Both paths close the cursor. Defaults are 262,144 rows per driver batch, 600 seconds for Bulk Copy, keep nulls enabled, table lock and internal transactions disabled. Each setting returns a new configuration.
+
+The configuration shares immutable column definitions and ordinals. Each window has a separate current row and reusable varchar encoding buffers. `next()` validates once per output. `getRowData()` returns the cached array. See [allocation measurements](../benchmarks/README.md).
+
+## Low-level adapter with an external transaction
 
 The example assumes an application-owned, non-enlisted Microsoft JDBC connection and a trusted destination. The caller owns the connection and the outermost cursor. Pass a fresh connection with auto-commit disabled. The adapter borrows the iterator. Use one connection, bulk copy, cursor and adapter per worker. Only immutable metadata may be shared.
 
@@ -71,6 +85,6 @@ The Microsoft constructor accepts specific driver connection implementations. Te
 
 ## Verification
 
-Run `mvn clean install` at the repository root and `mvn -f rowbind-mssql/pom.xml clean test`. The test runner checks offline metadata, validation, exception propagation and output windows that split a single source row across calls. Without `ROWBIND_SQLSERVER_TEST_URL` it prints an explicit integration skip.
+Run `mvn clean install` at the repository root and `mvn -f rowbind-mssql/pom.xml clean test`. The test runner checks offline connection ownership, simulated commits and rollbacks, metadata, validation, exception propagation and output windows that split a single source row across calls. Without `ROWBIND_SQLSERVER_TEST_URL` it prints an explicit integration skip.
 
 Set that environment variable to a complete JDBC URL via a private test environment only. Never commit credentials. Rerun the adapter tests on a disposable SQL Server with local temp table and clustered columnstore support and access to session waits and tempdb rowgroup metadata. The optional test creates session-local tables, verifies reordered columns, nulls, Unicode, datetime2, long text, rollback and source cancellation. It runs 1/2/4 workers with separate tables at 11,000, 102,400 and 262,144 rows each. It checks row totals, logs actual rowgroup states and reports per-worker wall time including commit, source time and session wait deltas. Source timing includes iteration and conversion. The remainder includes validation, driver, network and SQL work. These are independent tempdb loads and do not model concurrent writes to a shared staging table or a Liberty pool.

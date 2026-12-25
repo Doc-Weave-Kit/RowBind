@@ -6,7 +6,9 @@ Read CSV, XLSX and XLSB files into Java objects using the same API. Java 8+, no 
 
 [Streaming API, cancellation and errors](docs/API.md) · [AI guide](docs/AI-GUIDE.md)
 
-## Maven
+[Batch saving and Bulk Copy guide](docs/IMPORT-GUIDE.md)
+
+## Read and save batches
 
 Run `mvn clean install` in the repository root, then add this dependency to your application’s `pom.xml`.
 
@@ -28,6 +30,7 @@ import io.github.chrislee0.rowbind.RowBind.Duplicate;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.function.Consumer;
 
 class ImportUsers {
     static class User {
@@ -36,7 +39,7 @@ class ImportUsers {
         String department;
     }
 
-    static void run(Path path) throws IOException {
+    static long run(Path path, Consumer<List<User>> save) throws IOException {
         RowBind<User> reader = RowBind.read(path, User.class)
                 .ignoreWhitespace(true)
                 .map("id", "User ID", "Employee ID", "ID")
@@ -44,11 +47,7 @@ class ImportUsers {
                 .mapPrefix("department", Duplicate.LAST, "Department", "Dept");
 
         List<User> preview = reader.read(10);
-        long delivered = reader.forEachBatch(5000, batch -> {
-            // Insert or otherwise process this batch here.
-            System.out.println(batch.size());
-            return true;  // false stops before the next record
-        });
+        return reader.saveBatches(5000, save::accept);
     }
 }
 ```
@@ -64,15 +63,26 @@ Every terminal operation reopens the file and starts at the beginning of the sel
 | `reader.read(20)` | First 20 data rows in a list. This cap applies to one call. |
 | `reader.readAll()` | Collect all data rows within the configured limit. Memory grows with the result. |
 | `reader.forEach(row -> process(row))` | Stream one object at a time. Return false to stop. |
+| `reader.saveBatches(5000, mapper::insertBatch)` | Save distinct batches synchronously. Checked exceptions propagate. Returns rows delivered and ignores writer results. |
 | `reader.forEachBatch(5000, batch -> save(batch))` | Stream independent lists, including the last partial batch. Return false to stop after the current batch. |
 | `reader.batchSize(5000).forEachBatch(batch -> save(batch))` | Set the persistent batch size. Default 1,000. |
 | `reader.limit(12000).forEachBatch(5000, batch -> save(batch))` | Deliver 5,000 + 5,000 + 2,000 if enough rows exist and all callbacks return true. |
 | `reader.limit(Long.MAX_VALUE)` | Remove the persistent limit. |
 | `reader.headerRow(3)` | Use Excel row 3 or CSV logical record 3 as the header. Default 1. |
 
-Here `process` and `save` are application methods returning boolean. Both callback APIs return the number of rows delivered, including the row or batch that stopped the scan. A stop prevents parsing subsequent records. Input buffers can already contain later bytes. To stop at an individual row, use `forEach`.
+Here `process` and `save` are application methods returning boolean. forEach and forEachBatch return the number of rows delivered, including the row or batch that stopped the scan. A stop prevents parsing subsequent records. Input buffers can already contain later bytes. To stop at an individual row, use `forEach`.
 
 ## Streaming expansion and SQL Server Bulk Copy
+
+Ordinary imports use just `rowbind` and fetch no SQL Server driver. Bulk Copy applications use `rowbind-mssql`, which brings in core and the driver. Reuse the User reader above.
+
+```java
+long written = RowBindBulkCopy.into("dbo.Users")
+        .columns(BulkColumn.bigint("id"), BulkColumn.nvarchar("name", 100))
+        .write(pool, reader, user -> new Object[] { user.id, user.name });
+```
+
+A dedicated DataSource uses one commit per file by default. With a Connection, the caller controls the transaction. See the [Batch saving and Bulk Copy guide](docs/IMPORT-GUIDE.md).
 
 The [split example](src/test/java/io/github/chrislee0/rowbind/RecordSplitIterator.java) calculates common fields once per source row and emits a fresh array per ID. It creates one splitter for the file.
 
@@ -92,7 +102,7 @@ Migrate boolean next() and get() to hasNext() and next(). Consume and close only
 
 ```java
 RowBind<User> book = RowBind.read(path, User.class);
-book.sheet(0).forEachBatch(5000, batch -> save(batch));
+book.sheet(0).saveBatches(5000, mapper::insertBatch);
 book.sheet("Archive").forEach(user -> process(user));
 List<User> sample = book.sheet(2).read(10);
 ```

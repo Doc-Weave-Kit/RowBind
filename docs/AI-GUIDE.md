@@ -3,7 +3,7 @@
 Read the [streaming contracts](API.md) and [mapping examples](../README.md). Use Java 8, a standalone core Maven artifact and no third-party core dependencies.
 
 - Use a small DTO for projection. The compiled mapping holds aliases, indexes, field access and conversions. Keep converters outside parser code. Field converters replace global converters. Dates are decoded last.
-- Choose the synchronous cursor for pull consumers such as SQL Server Bulk Copy. Use RowBind.raw when no DTO is needed. Copy an escaping RowView with snapshot. Use forEachBatch for owned lists. Keep transactions and database calls in the application.
+- Choose the synchronous cursor for pull consumers such as SQL Server Bulk Copy. Use RowBind.raw when no DTO is needed. Copy an escaping RowView with snapshot. Use saveBatches for application persistence and forEachBatch for early stops. Keep JDBC out of core.
 - Supply only cancellationCheck(Runnable). Keep callbacks outside conversion error handling. Test original exception identity, re-entry after failure, valid early stop and cleanup at every source boundary.
 - Validate every visited formula even when a column is skipped. Reject by default. Never evaluate formula code or infer missing cached values.
 - Check counts against actual inflated input. Test low budgets and malformed records with sh verify.sh, then run the [wide and large benchmarks](../benchmarks/README.md).
@@ -16,3 +16,4 @@ Exact XLSB literal integers may bypass string conversion for integer DTO fields.
 
 - Reuse RowSource, RowScan and ScanSession. Keep a single parser per format. Use RowCursor.hasNext()/next() with try-with-resources on the outermost cursor. Invoke each transform factory once. See [RecordSplitIterator](../src/test/java/io/github/chrislee0/rowbind/RecordSplitIterator.java).
 - Isolate the driver in [rowbind-mssql](../rowbind-mssql/README.md). Test mid-expansion window boundaries, cancellation, cleanup and exception identity. Run mvn clean install for core and mvn clean test separately for the adapter. Report offline checks separately from SQL Server runs.
+- Follow the [import guide](IMPORT-GUIDE.md). Prefer RowBindBulkCopy.write, which owns the cursor. Commit only on dedicated local DataSource connections. Leave borrowed Connection state and lifetime intact. Validate once in next and return the current array from getRowData. Share only immutable metadata. Run sh verify-core.sh to check driver isolation.

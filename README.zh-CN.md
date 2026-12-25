@@ -6,7 +6,9 @@
 
 [流式 API、取消与错误处理](docs/API.zh-CN.md) · [AI 指引](docs/AI-GUIDE.zh-CN.md)
 
-## Maven
+[普通批量保存与 Bulk Copy 导入指南](docs/IMPORT-GUIDE.zh-CN.md)
+
+## 普通读取和批量保存
 
 在仓库根目录执行 `mvn clean install`，然后在业务项目的 `pom.xml` 中添加以下依赖。
 
@@ -28,6 +30,7 @@ import io.github.chrislee0.rowbind.RowBind.Duplicate;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.function.Consumer;
 
 class ImportUsers {
     static class User {
@@ -36,7 +39,7 @@ class ImportUsers {
         private String department;
     }
 
-    static void run(Path path) throws IOException {
+    static long run(Path path, Consumer<List<User>> save) throws IOException {
         RowBind<User> reader = RowBind.read(path, User.class)
                 .ignoreWhitespace(true)
                 .map("id", "员工编号", "User ID", "ID")
@@ -44,11 +47,7 @@ class ImportUsers {
                 .mapPrefix("department", Duplicate.LAST, "部门", "Dept");
 
         List<User> preview = reader.read(10);
-        long delivered = reader.forEachBatch(5000, batch -> {
-            // 在这里处理本批数据，例如调用 MyBatis 批量入库
-            System.out.println(batch.size());
-            return true;  // 返回 false 即停止
-        });
+        return reader.saveBatches(5000, save::accept);
     }
 }
 ```
@@ -64,15 +63,26 @@ class ImportUsers {
 | `reader.read(20)` | 只取前 20 条数据，返回 List，本次生效 |
 | `reader.readAll()` | 收集配置范围内的所有数据，内存随结果量增长 |
 | `reader.forEach(row -> process(row))` | 逐条读取，回调返回 false 后立即停止 |
+| `reader.saveBatches(5000, mapper::insertBatch)` | 同步保存独立批次，支持受检异常。返回交付行数，忽略回调返回值。 |
 | `reader.forEachBatch(5000, batch -> save(batch))` | 每批最多 5,000 行，最后不足一批也回调，每批使用独立 List |
 | `reader.batchSize(5000).forEachBatch(batch -> save(batch))` | 设置持续生效的批次大小，默认每批 1,000 行 |
 | `reader.limit(12000).forEachBatch(5000, batch -> save(batch))` | 记录充足且不中途停止时，依次交付 5,000、5,000、2,000 行 |
 | `reader.limit(Long.MAX_VALUE)` | 解除持续生效的行数限制 |
 | `reader.headerRow(3)` | 用 Excel 第 3 行或 CSV 第 3 条逻辑记录作表头，默认第 1 行 |
 
-表中的 `process` 和 `save` 是业务侧返回 boolean 的方法。两种回调接口均返回已交付的行数，包含触发停止的行或批次。停止后不再解析下一条记录，底层缓冲区可能已预读后续字节。如果需要在某条记录处停止，请用逐行回调。
+表中的 `process` 和 `save` 是业务侧返回 boolean 的方法。forEach 和 forEachBatch 均返回已交付的行数，包含触发停止的行或批次。停止后不再解析下一条记录，底层缓冲区可能已预读后续字节。如果需要在某条记录处停止，请用逐行回调。
 
 ## 流式拆行与 SQL Server Bulk Copy
+
+普通读取只需 `rowbind`，不会下载 SQL Server 驱动。Bulk Copy 应用改用 `rowbind-mssql`，自动引入核心和驱动。下例复用上面的 User 和已配置的 reader。
+
+```java
+long written = RowBindBulkCopy.into("dbo.Users")
+        .columns(BulkColumn.bigint("id"), BulkColumn.nvarchar("name", 100))
+        .write(pool, reader, user -> new Object[] { user.id, user.name });
+```
+
+传入独立 DataSource 默认整文件一次提交。传入 Connection 时由调用方控制事务。完整代码和拆行见[普通批量保存与 Bulk Copy 导入指南](docs/IMPORT-GUIDE.zh-CN.md)。
 
 [拆行示例](src/test/java/io/github/chrislee0/rowbind/RecordSplitIterator.java)逐行计算公共字段，再按 ID 输出独立数组。一个源文件只创建一个拆行迭代器。
 
@@ -92,7 +102,7 @@ try (RowCursor<Object[]> rows = RowBind.read(path, RecordSplitIterator.SourceRec
 
 ```java
 RowBind<User> book = RowBind.read(path, User.class);
-book.sheet(0).forEachBatch(5000, batch -> save(batch));
+book.sheet(0).saveBatches(5000, mapper::insertBatch);
 book.sheet("归档").forEach(row -> process(row));
 List<User> sample = book.sheet(2).read(10);
 ```
