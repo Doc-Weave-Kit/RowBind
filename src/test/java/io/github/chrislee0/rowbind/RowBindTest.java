@@ -437,6 +437,16 @@ public final class RowBindTest {
         eq(2L, mixed.read(2).get(1).id);
         eq(11L, RowBind.read(file, Base.class).map("id", v -> v + "1").read(1).get(0).id);
         eq("2", RowBind.raw(file).read(2).get(1).text(0));
+        double[] ids = {9007199254740991d,-9007199254740991d,0d,1.25,9007199254740992d};
+        BinaryFixtures.workbook(file,ids.length,false,0,ids);
+        RowBind<Base> real = RowBind.read(file,Base.class).errorPolicy(RowBind.ErrorPolicy.COLLECT);
+        List<Base> exact = real.readAll();
+        eq(9007199254740991L,exact.get(0).id);
+        eq(-9007199254740991L,exact.get(1).id);
+        eq(0L,exact.get(2).id);
+        eq("1.25",real.report().samples.get(0).raw);
+        eq(Double.toString(ids[4]),RowBind.raw(file).readAll().get(4).text(0));
+        eq(1L,RowBind.read(file,Base.class).globalConverter((header,text) -> "1").read(1).get(0).id);
         // Negative integer and missing/other cell types must not retain a prior row's value.
         List<Item> details = RowBind.read(file, Item.class).sheet(1).headerRow(3)
                 .allowFormulas(true).read(3);

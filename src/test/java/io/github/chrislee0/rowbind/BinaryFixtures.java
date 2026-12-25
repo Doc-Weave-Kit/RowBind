@@ -74,6 +74,10 @@ final class BinaryFixtures {
     }
 
     static void workbook(Path path, int count, boolean truncated, int extra) throws IOException {
+        workbook(path,count,truncated,extra,null);
+    }
+
+    static void workbook(Path path, int count, boolean truncated, int extra, double[] realIds) throws IOException {
         try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(path))) {
             part(zip, "_rels/.rels", RELS + rel("book", "officeDocument", "xl/workbook.bin") + "</Relationships>");
             part(zip, "xl/_rels/workbook.bin.rels", RELS + rel("one", "worksheet", "/xl/worksheets/a.bin")
@@ -104,7 +108,8 @@ final class BinaryFixtures {
             for (int j = 1; j <= extra; j++) f.cell(j + 1).str("c" + j).record(6);
             for (int i = 1; i <= count; i++) {
                 f.row(i);
-                f.cell(0).i((i << 2) | 2).record(2);
+                if (realIds == null) f.cell(0).i((i << 2) | 2).record(2);
+                else f.cell(0).real(realIds[i-1]).record(5);
                 f.cell(1).i(i - 1).record(7);
                 for (int j = 1; j <= extra; j++) {
                     if (j % 2 == 0) f.cell(j + 1).i(((i + j) << 2) | 2).record(2);

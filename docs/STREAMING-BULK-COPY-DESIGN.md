@@ -4,6 +4,8 @@
 
 - 2026-12-26. Unpublished stress tests and benchmark saved on the feature branch at 08610bb. PR #1 already integrated the synchronous streaming engine. Verified ancestry and zero outstanding PRs. Remote ref cleanup is pending authenticated deletion. On main, Java 8 sh verify.sh and Maven test passed 262 checks.
 
+- Numeric PR #2 was already present as squash 6411c3e. Verified the tree against 2370bc3, retained the commit ancestry and added REAL boundary coverage. Java 8 Maven and verify.sh passed 268 checks. The constrained heap run completed for all three formats.
+
 ## Goal and constraints
 
 Enable large CSV, XLSX and XLSB imports into SQL Server (including clustered columnstore indexes, CCI) with bounded Java heap usage. Support arbitrary stateful row transformations (zero, one or many output rows per source row) without requiring an intermediate List or a new child iterator per source row. Preserve Java 8 compatibility and zero third-party dependencies in RowBind core. MSSQL integration must be optional and isolated. Preserve existing public API and behavior.
