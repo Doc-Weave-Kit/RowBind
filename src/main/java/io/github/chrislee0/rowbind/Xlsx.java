@@ -40,14 +40,14 @@ final class Xlsx extends Excel {
             long next = row == null ? number + 1 : Long.parseLong(row);
             if (next <= number || next > 1048576) throw new IOException("Unordered worksheet row " + next);
             number = next;
-            int nextColumn = 0;
+            int nextColumn = 0, visited = 0;
             String tag;
             while ((tag = xml.child("row")) != null) {
                 if (!"c".equals(tag)) continue;
                 String ref = xml.attr("r");
                 int col = ref == null ? nextColumn : column(ref);
                 if (col < nextColumn || col >= 16384 || col >= sink.limits.columns) throw new IOException("Invalid cell position: " + ref);
-                if ((nextColumn & 63) == 0) sink.checkpoint();
+                if ((++visited & 63) == 0) sink.checkpoint();
                 nextColumn = col + 1;
                 cell(xml, table, number, col, sink);
             }

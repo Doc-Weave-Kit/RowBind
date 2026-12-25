@@ -38,7 +38,7 @@ final class Xlsb extends Excel {
 
     @Override public long next(RowScan<?> sink) throws IOException, XMLStreamException {
         if (done) return -1;
-        int type;
+        int type, visited = 0;
         while ((type = pending ? ROW : in.next()) >= 0) {
             if (type == BEGIN_DATA) inData = true;
             if (!inData) continue;
@@ -62,7 +62,7 @@ final class Xlsb extends Excel {
                 int col = shortCell ? nextColumn : in.i32();
                 if (col < nextColumn || col >= 16384 || col >= sink.limits.columns)
                     throw new IOException("Invalid XLSB column " + col);
-                if ((nextColumn & 63) == 0) sink.checkpoint();
+                if ((++visited & 63) == 0) sink.checkpoint();
                 nextColumn = col + 1;
                 in.skip(4);
                 int kind = shortCell ? type - 11 : type;

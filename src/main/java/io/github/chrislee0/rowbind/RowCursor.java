@@ -17,15 +17,18 @@ public final class RowCursor<T> implements Iterator<T>, AutoCloseable {
     private final ScanSession<T> source;
     private final RowCursor<?> upstream;
     private final Iterator<T> stage;
+    private final boolean expands;
     private boolean ready, eof, closed;
 
     RowCursor(ScanSession<T> cursor) {
         root = source = cursor;
         upstream = null;
         stage = null;
+        expands = false;
     }
 
-    private RowCursor(RowCursor<?> upstream, Iterator<T> stage) {
+    private RowCursor(RowCursor<?> upstream, Iterator<T> stage, boolean expands) {
+        this.expands = expands;
         this.upstream = upstream;
         this.root = upstream.root;
         this.stage = stage;
@@ -37,21 +40,25 @@ public final class RowCursor<T> implements Iterator<T>, AutoCloseable {
 
     /** Map one input to one output without building a collection. Transfers ownership like transform. */
     public <R> RowCursor<R> map(Function<? super T, ? extends R> mapper) {
-        return transform(input -> {
+        return derive(input -> {
             Objects.requireNonNull(mapper,"mapper");
             return new Iterator<R>() {
                 public boolean hasNext() { return input.hasNext(); }
                 public R next() { return mapper.apply(input.next()); }
             };
-        });
+        },false);
     }
 
     /** Invoke the factory once. Only consume and close the returned outermost iterator. */
     public <R> RowCursor<R> transform(Function<? super Iterator<T>, ? extends Iterator<R>> factory) {
+        return derive(factory,true);
+    }
+
+    private <R> RowCursor<R> derive(Function<? super Iterator<T>, ? extends Iterator<R>> factory, boolean expands) {
         if (closed) throw new IllegalStateException("Iterator closed");
         try {
             Iterator<R> result = Objects.requireNonNull(factory, "transformer").apply(this);
-            return new RowCursor<>(this, Objects.requireNonNull(result, "returned iterator"));
+            return new RowCursor<>(this, Objects.requireNonNull(result, "returned iterator"), expands);
         } catch (RuntimeException | Error e) {
             release(e);
             throw e;
@@ -63,11 +70,7 @@ public final class RowCursor<T> implements Iterator<T>, AutoCloseable {
         if (closed) throw new IllegalStateException("Iterator closed");
         if (ready) return true;
         try {
-            if (stage == null) ready = source.advance(true);
-            else {
-                root.scan.checkpoint();
-                ready = stage.hasNext();
-            }
+            ready = stage == null ? source.advance(true) : stage.hasNext();
             if (!ready) {
                 eof = true;
                 close();
@@ -87,7 +90,9 @@ public final class RowCursor<T> implements Iterator<T>, AutoCloseable {
         ready = false;
         try {
             if (stage == null) return source.get();
-            root.scan.checkpoint();
+            // A map always consumes one checked input. An arbitrary transform may
+            // keep producing buffered outputs without ever advancing its source.
+            if (expands) root.scan.checkpoint();
             return stage.next();
         } catch (RuntimeException | Error e) {
             release(e);

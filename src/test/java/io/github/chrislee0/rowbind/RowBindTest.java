@@ -51,6 +51,7 @@ public final class RowBindTest {
             streaming(csv,xlsx,xlsb);
             iterators(csv,xlsx,xlsb);
             transforms(csv,xlsx,xlsb);
+            checkpointCounts(csv,xlsx,xlsb);
             saveBatches(csv,xlsx,xlsb);
             emptyInputs(csv,xlsx,xlsb);
             System.out.println(checks + " checks passed");
@@ -58,6 +59,25 @@ public final class RowBindTest {
             Files.deleteIfExists(csv);
             Files.deleteIfExists(xlsx);
             Files.deleteIfExists(xlsb);
+        }
+    }
+
+    private static void checkpointCounts(Path... files) throws Exception {
+        for (Path file : files) {
+            int[] checks = {0};
+            RowBind<Base> reader = RowBind.read(file,Base.class).cancellationCheck(() -> checks[0]++);
+            long rows = reader.forEach(x -> true);
+            int direct = checks[0];
+            checks[0] = 0;
+            try (RowCursor<Long> ids = reader.cursor().map(x -> x.id).map(id -> id)) {
+                while (ids.hasNext()) ids.next();
+            }
+            eq(direct,checks[0]);
+            checks[0] = 0;
+            try (RowCursor<Base> outputs = reader.cursor().transform(input -> input)) {
+                while (outputs.hasNext()) outputs.next();
+            }
+            eq(direct + rows,(long)checks[0]);
         }
     }
 
