@@ -59,6 +59,7 @@ public final class AdapterChecks {
         try { broken.next(); throw new AssertionError(); }
         catch (RuntimeException e) { check(e == stop); }
         expect(IllegalStateException.class,broken::getRowData);
+        validationLevels();
         cachedMetadata();
         SqlServerChecks.offlineWindows();
         WriterChecks.run();
@@ -66,12 +67,30 @@ public final class AdapterChecks {
         SqlServerChecks.run();
     }
 
+    private static void validationLevels() {
+        List<BulkColumn> columns = Collections.singletonList(integer("i"));
+        List<Object[]> invalid = Arrays.asList(new Object[]{"untyped"},new Object[0],null);
+        IteratorBulkData basic = new IteratorBulkData(invalid.iterator(),columns);
+        check(basic.next() && basic.getRowData() == invalid.get(0));
+        expect(IllegalArgumentException.class,basic::next);
+        expect(IllegalStateException.class,basic::getRowData);
+        expect(IllegalArgumentException.class,() -> new IteratorBulkData(
+                invalid.listIterator(2),columns,BulkValidation.BASIC).next());
+        IteratorBulkData unchecked = new IteratorBulkData(invalid.iterator(),columns,BulkValidation.NONE);
+        for (Object[] row : invalid) check(unchecked.next() && unchecked.getRowData() == row);
+        check(!unchecked.next());
+        expect(IllegalStateException.class,unchecked::getRowData);
+        expect(NullPointerException.class,() -> new IteratorBulkData(invalid.iterator(),columns,null));
+        expect(IllegalArgumentException.class,() -> new IteratorBulkData(invalid.iterator(),
+                Collections.emptyList(),BulkValidation.NONE));
+    }
+
     private static void cachedMetadata() {
         BulkSchema schema = new BulkSchema(Arrays.asList(varchar("name",4,StandardCharsets.UTF_8)));
         List<Object[]> input = Arrays.asList(new Object[]{"🌟"},new Object[]{null},new Object[]{"字a"},
                 new Object[]{"abcd"},new Object[]{""},new Object[]{"字ab"});
-        IteratorBulkData a = new IteratorBulkData(input.iterator(),schema,6);
-        IteratorBulkData b = new IteratorBulkData(input.iterator(),schema,1);
+        IteratorBulkData a = new IteratorBulkData(input.iterator(),schema,6,BulkValidation.STRICT);
+        IteratorBulkData b = new IteratorBulkData(input.iterator(),schema,1,BulkValidation.STRICT);
         check(a.getColumnOrdinals() == b.getColumnOrdinals());
         check(a.getColumnName(1) == b.getColumnName(1));
         check(a.next() && b.next() && !b.next());
@@ -83,7 +102,7 @@ public final class AdapterChecks {
 
     private static void reject(BulkColumn column,Object... values) {
         IteratorBulkData data = new IteratorBulkData(Collections.singletonList(values).iterator(),
-                Collections.singletonList(column));
+                Collections.singletonList(column),BulkValidation.STRICT);
         expect(IllegalArgumentException.class,data::next);
         expect(IllegalStateException.class,data::getRowData);
         check(!data.next() && data.rowsRead() == 0);

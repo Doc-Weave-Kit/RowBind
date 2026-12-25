@@ -45,9 +45,12 @@ final class BulkSchema {
         return buffers;
     }
 
-    void validate(Object[] row, long number, BulkColumn.TextBuffer[] buffers) {
+    void checkWidth(Object[] row, long number) {
         if (row == null || row.length != columns.length)
             throw new IllegalArgumentException("Output row " + number + ": expected " + columns.length + " columns");
+    }
+
+    void validateValues(Object[] row, long number, BulkColumn.TextBuffer[] buffers) {
         for (int i = 0; i < columns.length; i++) {
             if (row[i] != null) columns[i].validate(row[i],number,buffers == null ? null : buffers[i]);
         }

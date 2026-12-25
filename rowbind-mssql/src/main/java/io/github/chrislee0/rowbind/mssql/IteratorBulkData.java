@@ -18,24 +18,36 @@ public final class IteratorBulkData implements ISQLServerBulkData {
     private final BulkSchema schema;
     private final BulkColumn.TextBuffer[] buffers;
     private final long limit;
+    private final BulkValidation validation;
+    private boolean positioned;
     private Object[] current;
     private long count;
     private boolean finished;
 
     public IteratorBulkData(Iterator<Object[]> rows, List<BulkColumn> columns) {
-        this(rows,columns,Long.MAX_VALUE);
+        this(rows,columns,Long.MAX_VALUE,BulkValidation.BASIC);
+    }
+
+    public IteratorBulkData(Iterator<Object[]> rows, List<BulkColumn> columns, BulkValidation validation) {
+        this(rows,columns,Long.MAX_VALUE,validation);
     }
 
     public IteratorBulkData(Iterator<Object[]> rows, List<BulkColumn> columns, long maxOutputRows) {
-        this(rows,new BulkSchema(columns),maxOutputRows);
+        this(rows,columns,maxOutputRows,BulkValidation.BASIC);
     }
 
-    IteratorBulkData(Iterator<Object[]> rows, BulkSchema schema, long maxOutputRows) {
+    public IteratorBulkData(Iterator<Object[]> rows, List<BulkColumn> columns, long maxOutputRows,
+                            BulkValidation validation) {
+        this(rows,new BulkSchema(columns),maxOutputRows,validation);
+    }
+
+    IteratorBulkData(Iterator<Object[]> rows, BulkSchema schema, long maxOutputRows, BulkValidation validation) {
         this.rows = Objects.requireNonNull(rows,"rows");
         if (maxOutputRows < 1) throw new IllegalArgumentException("Expected positive output limit");
         limit = maxOutputRows;
         this.schema = schema;
-        buffers = schema.buffers();
+        this.validation = Objects.requireNonNull(validation,"validation");
+        buffers = validation == BulkValidation.STRICT ? schema.buffers() : null;
     }
 
     @Override public Set<Integer> getColumnOrdinals() { return schema.ordinals; }
@@ -52,12 +64,15 @@ public final class IteratorBulkData implements ISQLServerBulkData {
     public long rowsRead() { return count; }
 
     @Override public boolean next() {
+        positioned = false;
         current = null;
         if (finished) return false;
         finished = true; // Do not resume a failed or exhausted window.
         if (count == limit || !rows.hasNext()) return false;
         Object[] row = rows.next();
-        schema.validate(row,count+1,buffers);
+        if (validation != BulkValidation.NONE) schema.checkWidth(row,count+1);
+        if (validation == BulkValidation.STRICT) schema.validateValues(row,count+1,buffers);
+        positioned = true;
         current = row;
         count++;
         finished = false;
@@ -65,7 +80,7 @@ public final class IteratorBulkData implements ISQLServerBulkData {
     }
 
     @Override public Object[] getRowData() {
-        if (current == null) throw new IllegalStateException("No current row");
+        if (!positioned) throw new IllegalStateException("No current row");
         return current;
     }
 }

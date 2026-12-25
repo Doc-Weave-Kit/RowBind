@@ -107,12 +107,23 @@ final class WriterChecks {
             session.calls.clear();
             session.failRollback = false;
             try {
-                copy.write(session.pool,input.cursor().map(r -> new Object[]{"wrong type"}),send);
+                copy.validation(BulkValidation.STRICT).commitEvery(2).write(session.pool,
+                        input.cursor().map(r -> new Object[]{"wrong type"}),send);
                 throw new AssertionError();
             } catch (IllegalArgumentException expected) {
                 check(expected.getMessage().contains("column id"));
             }
             check(session.calls.equals(Arrays.asList("setAutoCommit","rollback","close")));
+            RowBindBulkCopy.Sender drain = (connection,data) -> {
+                while (data.next()) check(data.getRowData() != null);
+            };
+            check(copy.write(session.connection,input.cursor().map(r -> new Object[]{"text"}),drain) == 4);
+            check(copy.validation(BulkValidation.NONE).batchSize(10).write(session.connection,
+                    input.cursor().map(r -> new Object[0]),drain) == 4);
+            try {
+                copy.write(session.connection,input.cursor().map(r -> new Object[0]),drain);
+                throw new AssertionError();
+            } catch (IllegalArgumentException expected) { check(expected.getMessage().contains("columns")); }
             session.failOpen = true;
             try {
                 copy.write(session.pool,input,r -> new Object[]{r.id});

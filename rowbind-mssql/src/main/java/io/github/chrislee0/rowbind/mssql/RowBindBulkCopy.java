@@ -25,6 +25,7 @@ public final class RowBindBulkCopy {
     private final int batchSize, timeout;
     private final boolean tableLock, keepNulls;
     private final long commitEvery;
+    private final BulkValidation validation;
 
     public static Destination into(String table) {
         if (table == null || table.trim().isEmpty()) throw new IllegalArgumentException("Missing table");
@@ -41,12 +42,12 @@ public final class RowBindBulkCopy {
         }
 
         public RowBindBulkCopy columns(List<BulkColumn> columns) {
-            return new RowBindBulkCopy(table,new BulkSchema(columns),262144,600,false,true,0);
+            return new RowBindBulkCopy(table,new BulkSchema(columns),262144,600,false,true,0,BulkValidation.BASIC);
         }
     }
 
     private RowBindBulkCopy(String table, BulkSchema schema, int batchSize, int timeout,
-                            boolean tableLock, boolean keepNulls, long commitEvery) {
+                            boolean tableLock, boolean keepNulls, long commitEvery, BulkValidation validation) {
         this.table = table;
         this.schema = schema;
         this.batchSize = batchSize;
@@ -54,31 +55,37 @@ public final class RowBindBulkCopy {
         this.tableLock = tableLock;
         this.keepNulls = keepNulls;
         this.commitEvery = commitEvery;
+        this.validation = Objects.requireNonNull(validation,"validation");
+    }
+
+    /** Defaults to BASIC. Select STRICT for value checks or NONE for trusted producers. */
+    public RowBindBulkCopy validation(BulkValidation level) {
+        return new RowBindBulkCopy(table,schema,batchSize,timeout,tableLock,keepNulls,commitEvery,level);
     }
 
     /** Driver batch size, independent of transaction boundaries. */
     public RowBindBulkCopy batchSize(int rows) {
         if (rows < 1) throw new IllegalArgumentException("Expected positive batch size");
-        return new RowBindBulkCopy(table,schema,rows,timeout,tableLock,keepNulls,commitEvery);
+        return new RowBindBulkCopy(table,schema,rows,timeout,tableLock,keepNulls,commitEvery,validation);
     }
 
     public RowBindBulkCopy timeoutSeconds(int seconds) {
         if (seconds < 0) throw new IllegalArgumentException("Negative timeout");
-        return new RowBindBulkCopy(table,schema,batchSize,seconds,tableLock,keepNulls,commitEvery);
+        return new RowBindBulkCopy(table,schema,batchSize,seconds,tableLock,keepNulls,commitEvery,validation);
     }
 
     public RowBindBulkCopy tableLock(boolean enabled) {
-        return new RowBindBulkCopy(table,schema,batchSize,timeout,enabled,keepNulls,commitEvery);
+        return new RowBindBulkCopy(table,schema,batchSize,timeout,enabled,keepNulls,commitEvery,validation);
     }
 
     public RowBindBulkCopy keepNulls(boolean enabled) {
-        return new RowBindBulkCopy(table,schema,batchSize,timeout,tableLock,enabled,commitEvery);
+        return new RowBindBulkCopy(table,schema,batchSize,timeout,tableLock,enabled,commitEvery,validation);
     }
 
     /** DataSource only. Earlier output windows remain committed on subsequent failure. */
     public RowBindBulkCopy commitEvery(long outputRows) {
         if (outputRows < 1) throw new IllegalArgumentException("Expected positive window size");
-        return new RowBindBulkCopy(table,schema,batchSize,timeout,tableLock,keepNulls,outputRows);
+        return new RowBindBulkCopy(table,schema,batchSize,timeout,tableLock,keepNulls,outputRows,validation);
     }
 
     public <T> long write(DataSource pool, RowBind<T> reader,
@@ -117,7 +124,7 @@ public final class RowBindBulkCopy {
                     long total = 0;
                     long window = commitEvery == 0 ? Long.MAX_VALUE : commitEvery;
                     do {
-                        IteratorBulkData data = new IteratorBulkData(input,schema,window);
+                        IteratorBulkData data = new IteratorBulkData(input,schema,window,validation);
                         sender.send(connection,data);
                         long count = data.rowsRead();
                         if (count == 0) throw new SQLException("Bulk copy did not consume a pending row");
@@ -143,7 +150,7 @@ public final class RowBindBulkCopy {
             Objects.requireNonNull(connection,"connection");
             if (commitEvery != 0) throw new IllegalStateException("commitEvery requires a DataSource");
             if (!input.hasNext()) return 0;
-            IteratorBulkData data = new IteratorBulkData(input,schema,Long.MAX_VALUE);
+            IteratorBulkData data = new IteratorBulkData(input,schema,Long.MAX_VALUE,validation);
             sender.send(connection,data);
             if (input.hasNext()) throw new SQLException("Bulk copy stopped before EOF");
             return data.rowsRead();
