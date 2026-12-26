@@ -182,3 +182,5 @@ values and unambiguous float values avoid decimal text. Integral serial dates
 skip time construction. Timestamp retains the JDK local-time conversion for
 DST and precision. See [allocation profiles and wide results](../benchmarks/README.md).
 No general speedup is claimed.
+
+PoolChecks covers blocked admission, same-pool waits, simulated connection starvation and lock cycles, including cancellation. Scoped context cleanup is tested on normal, failing and interrupted jobs. A retained successful task no longer holds job callbacks. The separate RedeployProbe observed a disposable DTO class loader being collected. No server was involved.

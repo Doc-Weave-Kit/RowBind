@@ -5,13 +5,6 @@ Breaking changes are welcome. Reuse the parsers and projection plans. Update bot
 language guides, examples and tests with each change, then remove the finished item.
 See [measurements](benchmarks/README.md) and [integration status](docs/STREAMING-BULK-COPY-DESIGN.md).
 
-## P1 — concurrency and ownership
-
-- [ ] Document and stress pool starvation and lock cycles. Cover producers acquiring a second connection, database locks across queue waits, application locks held while joining and jobs awaiting children in the same saturated executor. Keep admission within connection and worker budgets.
-- [ ] Define propagation and cleanup of MDC, user context and ThreadLocal state. Never transfer Spring transaction state or JDBC connections to a producer. Test class-loader release on redeploy and cleanup on interrupted or exceptional exits.
-
-
-
 ## P1 — measured hot paths
 
 - [ ] Benchmark UTF-8 CSV byte scanning with fallback.

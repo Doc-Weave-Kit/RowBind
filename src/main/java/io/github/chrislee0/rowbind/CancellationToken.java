@@ -8,6 +8,7 @@ public final class CancellationToken implements Runnable {
     public interface Registration extends AutoCloseable { void close(); }
     private final List<Runnable> hooks = new ArrayList<>();
     private volatile boolean cancelled;
+    private boolean finished;
     private volatile Throwable hookFailure;
 
     public boolean isCancelled() { return cancelled; }
@@ -26,6 +27,7 @@ public final class CancellationToken implements Runnable {
         Objects.requireNonNull(hook);
         Runnable entry = hook::run;
         synchronized (this) {
+            if (finished && !cancelled) return () -> {};
             if (!cancelled) {
                 hooks.add(entry);
                 return () -> { synchronized (this) { hooks.remove(entry); } };
@@ -38,13 +40,18 @@ public final class CancellationToken implements Runnable {
     public boolean cancel() {
         List<Runnable> pending;
         synchronized (this) {
-            if (cancelled) return false;
+            if (cancelled || finished) return false;
             cancelled = true;
             pending = new ArrayList<>(hooks);
             hooks.clear();
         }
         for (Runnable hook : pending) invoke(hook);
         return true;
+    }
+
+    synchronized void finish() {
+        hooks.clear();
+        finished = true;
     }
 
     private void invoke(Runnable hook) {

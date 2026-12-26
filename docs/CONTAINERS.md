@@ -123,3 +123,44 @@ JTA、线程绑定或尚未验证的容器数据源不要开启。获取单独�
 shutdownTimeout。资源池拒绝清理时为避免泄漏会在当前线程清理，可能超过时限。
 tryWrite 将包括打开失败在内的异常记录到 failure。继续处理前检查该字段、资源阶段、
 清理错误和生产者存活状态。超时不能证明数据库调用已结束。
+
+## Resource budgets and scoped context / 资源预算与上下文
+
+```java
+ImportManager imports = ImportManager.bounded(executor, 4, 6, 2);
+String capturedId = requestId.get();
+ImportTask task = imports.submit(ImportManager.scoped(() -> {
+    String previous = requestId.get();
+    if (capturedId == null) requestId.remove();
+    else requestId.set(capturedId);
+    return () -> {
+        if (previous == null) requestId.remove();
+        else requestId.set(previous);
+    };
+}, token -> writer.cancellation(token).write(dataSource,file)));
+```
+
+Here requestId is an application ThreadLocal<String>. At most three jobs run with
+four workers, six import-only connections, two connections reserved per job.
+Include producer queries and cleanup in the budget. Account for all application
+instances and other managers separately. This limits admission, it cannot reserve
+physical connections. Keep database access off the producer. A writer holding a
+database lock can await rows from a producer blocked by that same lock. A caller
+joining while holding a Java lock or a saturated pool worker can create the same
+cycle. Bound waits, release locks before joining and never submit and join on
+the same limited pool.
+
+Capture only approved immutable context values on submission. For MDC restore
+the previous map in the returned close action. Scope covers one job, not the
+producer or group callback. Use managed propagation for server identity.
+Never copy connection, transaction, request object or arbitrary ThreadLocal
+state. Release task handles after observing results, especially failures which
+may retain application exceptions. RedeployProbe uses a disposable child DTO
+loader in a normal JVM. It does not verify a Liberty redeployment.
+
+示例中的 requestId 是应用定义的 ThreadLocal。四个工作线程、六个导入专用连接、
+每任务两个连接时最多并行三个文件。不同实例、不同管理器应分别预算。
+即使连接数足够，写线程持有数据库锁并等待队列、生产者又等待该锁时仍会卡住。
+禁止持锁等待子任务，也不要占满同一线程池再提交并等待。只捕获明确需要的不可变上下文，
+通过关闭动作恢复之前的 MDC 或 ThreadLocal。作用域仅覆盖单个文件任务。身份由容器传播，
+禁止复制事务、连接、请求对象和任意线程变量。观察结果后释放任务句柄。

@@ -12,7 +12,7 @@ public final class ImportTask {
     private final CountDownLatch done = new CountDownLatch(1);
     private final ImportManager owner;
     private final Job[] jobs;
-    private final Runnable success;
+    private Runnable success;
     private final int lanes;
     private final AtomicInteger next = new AtomicInteger(), completed = new AtomicInteger();
     private final AtomicInteger remaining;
@@ -96,6 +96,10 @@ public final class ImportTask {
             synchronized (this) {
                 state = failure != null ? State.FAILED : state == State.CANCELLING || token.isCancelled() ? State.CANCELLED : State.SUCCEEDED;
             }
+            // A retained task handle should not retain completed jobs or cancellation closures.
+            java.util.Arrays.fill(jobs,null);
+            success = null;
+            if (state == State.SUCCEEDED) token.finish();
             owner.finished(this,lanes);
             done.countDown();
         }

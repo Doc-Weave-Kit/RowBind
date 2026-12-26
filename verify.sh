@@ -20,6 +20,7 @@ run_check() {
 }
 run_check RowBindTest
 run_check ConcurrencyChecks
+run_check PoolChecks
 run_check WorkflowChecks
 run_check StorageChecks
 run_check NativeChecks

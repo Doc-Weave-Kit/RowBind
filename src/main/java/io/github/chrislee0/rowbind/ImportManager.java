@@ -19,6 +19,24 @@ public final class ImportManager {
         this.parallelism = parallelism;
     }
 
+    /** Reserve only the workers and connections assigned to imports, excluding foreground traffic. */
+    public static ImportManager bounded(Executor executor, int workers, int connections, int perFile) {
+        if (perFile<1 || connections<perFile) throw new IllegalArgumentException("Insufficient connection budget");
+        return new ImportManager(executor,Math.min(workers,connections/perFile));
+    }
+
+    /** Install an explicit context per job. The scope restores any previous state on this thread. */
+    public static Job scoped(java.util.function.Supplier<? extends AutoCloseable> install, Job job) {
+        Objects.requireNonNull(install);
+        Objects.requireNonNull(job);
+        return token -> {
+            token.run();
+            try (AutoCloseable scope = Objects.requireNonNull(install.get(),"scope")) {
+                job.run(token);
+            }
+        };
+    }
+
     public ImportTask submit(Job job) {
         return submit(Collections.singletonList(job),() -> {});
     }
