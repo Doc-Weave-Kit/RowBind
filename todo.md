@@ -5,11 +5,6 @@ Breaking changes are welcome. Reuse the parsers and projection plans. Update bot
 language guides, examples and tests with each change, then remove the finished item.
 See [measurements](benchmarks/README.md) and [integration status](docs/STREAMING-BULK-COPY-DESIGN.md).
 
-## P1 — measured hot paths
-
-- [ ] Benchmark UTF-8 CSV byte scanning with fallback.
-- [ ] Coalesce redundant cancellation checks without weakening stop latency. Reduce repeated malformed-row diagnostic cost. Add allocation regression checks to the benchmark suite.
-
 ## P2 — orchestration and experiments
 
 - [ ] Measure stage times for read, parse, transform, queue wait and write. Evaluate sharing immutable plans across files without retaining class loaders.

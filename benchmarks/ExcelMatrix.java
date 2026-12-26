@@ -38,6 +38,12 @@ public final class ExcelMatrix {
         }
         Arrays.sort(time);
         Arrays.sort(bytes);
+        if (Boolean.getBoolean("rowbind.guardAllocations")) {
+            int max = file.toString().endsWith("xlsx") ? ("wide".equals(name) ? 7600 : 4400)
+                    : ("wide".equals(name) ? 4400 : 1100);
+            if (bytes[1] <= 0 || bytes[1] > (long)max*ROWS)
+                throw new AssertionError(name+" allocated "+bytes[1]/(double)ROWS+" B/row, expected <= "+max);
+        }
         System.out.printf(Locale.ROOT,"%s %s %.0f rows/s %.1f B/row %d GC%n",
                 file.toString().endsWith("xlsx") ? "xlsx" : "xlsb",name,ROWS*1e9/time[1],
                 bytes[1]/(double)ROWS,gc()-collections);

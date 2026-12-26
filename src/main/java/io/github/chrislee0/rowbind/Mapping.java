@@ -388,7 +388,7 @@ final class Mapping<T> {
                     if (fields[i].normalize != null) output[i] = fields[i].normalize.apply(output[i]);
                 } catch (RuntimeException failure) {
                     output[i] = null;
-                    scan.error(row,indices[i],fields[i].header,buffer.diagnostic(slot),failure);
+                    scan.error(row,indices[i],fields[i].header,slot,failure);
                     if (scan.policy == RowBind.ErrorPolicy.COLLECT || scan.policy == RowBind.ErrorPolicy.SKIP_ROW)
                         return null;
                 }
@@ -399,7 +399,7 @@ final class Mapping<T> {
                     Object value = field.compute.apply(output);
                     output[i] = field.normalize == null ? value : field.normalize.apply(value);
                 } catch (RuntimeException e) {
-                    scan.error(row,-1,field.header,null,e);
+                    scan.error(row,-1,field.header,-1,e);
                     if (scan.policy == RowBind.ErrorPolicy.COLLECT || scan.policy == RowBind.ErrorPolicy.SKIP_ROW)
                         return null;
                 }
@@ -457,7 +457,7 @@ final class Mapping<T> {
                 } catch (IllegalAccessException e) {
                     throw new IllegalStateException(e);
                 } catch (RuntimeException e) {
-                    scan.error(row,column.index,column.field.getName(),buffer.diagnostic(column.slot),e);
+                    scan.error(row,column.index,column.field.getName(),column.slot,e);
                     switch (scan.policy) {
                         case COLLECT: case SKIP_ROW: return null;
                         case USE_NULL:

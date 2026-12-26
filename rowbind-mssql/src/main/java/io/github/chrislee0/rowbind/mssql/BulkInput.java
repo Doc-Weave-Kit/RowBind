@@ -198,7 +198,7 @@ final class BulkInput implements Iterator<Object[]>, AutoCloseable {
             Block block = null;
             while (!stopping && cursor.hasNext()) {
                 if (config.token != null) config.token.run();
-                if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+                else if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
                 Object[] row = snapshot(cursor.next());
                 transformed++;
                 Object item = row;
@@ -273,9 +273,9 @@ final class BulkInput implements Iterator<Object[]>, AutoCloseable {
     void check() {
         Throwable first = sync == null ? failure.get() : null;
         if (first != null) throw unchecked(first);
-        if (config.token == null) CancellationToken.checkInterrupt();
         if (config.token != null) config.token.run();
-        if (config.check != null) config.check.run();
+        else if (!(config.check instanceof CancellationToken)) CancellationToken.checkInterrupt();
+        if (config.check != null && config.check != config.token) config.check.run();
     }
 
     private static RuntimeException unchecked(Throwable error) {

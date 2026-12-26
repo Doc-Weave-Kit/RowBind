@@ -258,3 +258,29 @@ ExcelMatrix paired snapshots (24e65e1 vs initial lambda prototype) showed
 The final byte-dispatch trial reported 22,923 narrow and 18,759 wide at
 unchanged allocation. CPU contention makes isolated wall-clock samples
 unreliable. This remains an observed regression, not a speedup.
+
+## Allocation guard and cancellation pass
+
+On Java 8 run ExcelMatrix with `-Drowbind.guardAllocations=true` for an
+optional ceiling check using ThreadMXBean. Use the same 64 MiB Serial GC JVM
+as above. DelimitedProbe requires a JDK with thread allocation counters.
+The 150k fixture is one ASCII integer per record in a UTF-8 file. The byte
+scanner falls back to a complete normal read on an unexpected byte. This
+requires a replayable input with no side effects before fallback and cannot
+safely replace streaming CSV callbacks. Only the benchmark contains this code.
+
+LargeRead at 32 MiB after compact indexing, one million inputs each:
+
+| Input | Seconds | Sum of heap pool peaks (bytes) | GC count | Row 500 cancellation incl cleanup (ms) |
+|---|---:|---:|---:|---:|
+| CSV | 0.79 | 11,378,848 | 17 | 0.042 |
+| XLSX | 2.99 | 12,934,768 | 27 | 0.173 |
+| XLSB | 0.91 | 14,367,280 | 14 | 0.168 |
+
+Excel logical spill was about 20.9 MB per fixture. These checks do not
+include JDBC, network calls or application callbacks that ignore cancellation.
+
+DelimitedProbe medians with no quotes were 13.12 ms typed and 3.16 ms byte scan.
+With a quoted last row, the full fallback took 16.39 ms vs 13.38 ms typed.
+The typed path allocated 16.5 B/row in both cases. ExcelMatrix stayed inside
+the specified allocation limits.

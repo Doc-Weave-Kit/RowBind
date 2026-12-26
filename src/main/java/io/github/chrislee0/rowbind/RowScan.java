@@ -58,7 +58,7 @@ final class RowScan<T> {
     }
 
     void checkpoint() {
-        if (Thread.currentThread().isInterrupted()) throw cancelled = new java.util.concurrent.CancellationException("Read interrupted");
+        if (!(check instanceof CancellationToken) && Thread.currentThread().isInterrupted()) throw cancelled = new java.util.concurrent.CancellationException("Read interrupted");
         if (check != null) {
             try { check.run(); }
             catch (RuntimeException e) { cancelled = e; throw e; }
@@ -208,12 +208,13 @@ final class RowScan<T> {
         }
         return current != null;
     }
-    void error(long row,int col,String field,String text,RuntimeException cause) {
+    void error(long row,int col,String field,int slot,RuntimeException cause) {
         errors++;
         if (policy == ErrorPolicy.FAIL_FAST || (threshold > 0 && errors >= threshold))
             throw new IllegalArgumentException("Row " + row + ", column " + (col+1) + ", field " + field + ": invalid value in "+file+(sheet==null ? "" : " / "+sheet),cause);
         if (samples.size() < retention)
-            samples.add(new RowError(sheet,col < 0 ? field : header.get(col),field,text,row,col+1,cause));
+            samples.add(new RowError(sheet,col < 0 ? field : header.get(col),field,
+                    slot<0 ? null : buffer.diagnostic(slot),row,col+1,cause));
     }
     void complete() {
         if (buffer == null) throw new IllegalArgumentException("Missing header row " + headerRow);

@@ -133,3 +133,5 @@ Native target conversion is selected at header binding. Whole Excel days go
 directly to LocalDate and JDBC Date. Fractional days keep the millisecond
 rounding and epoch rules. Binary Float falls back at rounding boundaries.
 Rich-text escape removal compacts each additional run in place.
+
+Shared cancellation tokens avoid a second interrupt check at the same checkpoint. Error sampling formats diagnostics only for retained examples. See [allocation regression probes](../benchmarks/README.md).
