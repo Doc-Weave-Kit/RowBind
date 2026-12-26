@@ -1,6 +1,9 @@
 package io.github.chrislee0.rowbind;
 
 import java.util.Arrays;
+import java.time.*;
+import java.util.Date;
+import io.github.chrislee0.rowbind.internal.binding.Values;
 
 /** Owned by one scan. Raw views borrow text and source kinds only until reset. */
 final class RowBuffer {
@@ -39,6 +42,51 @@ final class RowBuffer {
 
     byte tag(int slot) { return tags[slot]; }
     long bits(int slot) { return bits[slot]; }
+
+    static byte mode(Class<?> type) {
+        if (type == Long.class || type == long.class || type == Integer.class || type == int.class
+                || type == Byte.class || type == byte.class || type == Short.class || type == short.class)
+            return INTEGER;
+        if (type == Double.class || type == double.class) return REAL;
+        if (type == Float.class || type == float.class) return FLOAT;
+        if (type == Boolean.class || type == boolean.class) return BOOL;
+        if (type == LocalDate.class || type == LocalTime.class || type == LocalDateTime.class || type == Date.class)
+            return SERIAL;
+        return TEXT;
+    }
+
+    static final byte FLOAT = 6;
+
+    Object nativeValue(int slot, Class<?> target, boolean date1904, ZoneId zone) {
+        long value = bits[slot];
+        switch (tags[slot]) {
+            case BOOL: return value != 0;
+            case INTEGER:
+                if (target == Long.class || target == long.class) return value;
+                if (target == Integer.class || target == int.class) return Math.toIntExact(value);
+                if (target == Short.class || target == short.class) {
+                    if ((short)value != value) throw new ArithmeticException("Short overflow");
+                    return (short)value;
+                }
+                if ((byte)value != value) throw new ArithmeticException("Byte overflow");
+                return (byte)value;
+            case REAL: return Double.longBitsToDouble(value);
+            case FLOAT: return (float)Double.longBitsToDouble(value);
+            case SERIAL:
+                LocalDateTime local = Values.excelDate(Double.longBitsToDouble(value),date1904);
+                if (target == LocalDate.class) return local.toLocalDate();
+                if (target == LocalTime.class) return local.toLocalTime();
+                if (target == Date.class) return Date.from(local.atZone(zone).toInstant());
+                return local;
+            default: throw new IllegalStateException("Expected native value");
+        }
+    }
+
+    String diagnostic(int slot) {
+        if (text[slot] != null) return text[slot];
+        if (tags[slot] == INTEGER || tags[slot] == BOOL) return Long.toString(bits[slot]);
+        return Xlsb.numberText(Double.longBitsToDouble(bits[slot]));
+    }
 
     void reset() {
         Arrays.fill(text,null);

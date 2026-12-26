@@ -81,19 +81,42 @@ final class RowScan<T> {
         }
     }
 
-    boolean putIntegral(int column, long value) throws IOException {
-        if (plan == null) return false;
-        int slot = plan.slot(column);
-        if (!plan.acceptsIntegral(slot)) return false;
-        // Preserve the old text-based limits without allocating a decimal string.
-        long magnitude = Math.abs(value);
-        int chars = value < 0 ? 2 : 1;
-        while (magnitude >= 10) { magnitude /= 10; chars++; }
-        if (column >= limits.columns || chars > limits.cellChars) throw new IOException("Cell limit exceeded");
-        if ((rowChars += chars) > limits.recordBytes) throw new IOException("Decoded row limit exceeded");
-        buffer.set(slot,RowBuffer.INTEGER,value);
+    byte mode(int column) { return plan == null ? RowBuffer.TEXT : plan.mode(plan.slot(column)); }
+
+    private int deferredNumbers;
+
+    boolean binary(int column, double value, boolean flag) throws IOException {
+        byte mode = mode(column);
+        if (mode <= RowBuffer.TEXT) return false;
+        boolean integral = Math.abs(value) <= 9007199254740991L && value == (long)value;
+        long bits = Double.doubleToRawLongBits(value);
+        if (mode == RowBuffer.INTEGER) {
+            if (!integral) return false;
+            bits = (long)value;
+        } else if (mode == RowBuffer.BOOL) {
+            if (value != 0 && value != 1) return false;
+            bits = (long)value;
+        } else if (mode == RowBuffer.FLOAT && !integral && (double)(float)value != value) {
+            // A decimal-to-float parse may round differently near a float midpoint.
+            return false;
+        } else if (flag && mode == RowBuffer.SERIAL) {
+            return false;
+        }
+        if (limits.cellChars < 25 && Xlsb.numberText(value).length() > limits.cellChars)
+            throw new IOException("Cell limit exceeded");
+        deferredNumbers++;
+        buffer.set(plan.slot(column),mode,bits);
         nonempty = true;
         return true;
+    }
+
+    // A finite double's canonical spelling fits in 25 characters. Measure only tight rows.
+    void checkLength() throws IOException {
+        if (deferredNumbers == 0 || rowChars + 25L*deferredNumbers <= limits.recordBytes) return;
+        for (int i = 1; i < plan.width(); i++) {
+            if (buffer.tag(i) > RowBuffer.TEXT && (rowChars += buffer.diagnostic(i).length()) > limits.recordBytes)
+                throw new IOException("Decoded row limit exceeded");
+        }
     }
 
     void reset() {
@@ -103,6 +126,7 @@ final class RowScan<T> {
         nonempty = false;
         width = header.size();
         rowChars = 0;
+        deferredNumbers = 0;
     }
 
     @SuppressWarnings("unchecked")

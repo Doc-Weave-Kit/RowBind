@@ -140,10 +140,24 @@ public final class Values {
         if (!excel || !serial(s)) return isoTime(s);
         BigDecimal serial = new BigDecimal(s);
         long days = serial.setScale(0, RoundingMode.FLOOR).longValueExact();
-        if (!date1904 && days == 60) throw new IllegalArgumentException("Excel's fictitious 1900-02-29");
-        LocalDate epoch = date1904 ? EPOCH_1904 : days < 60 ? EARLY_1900 : EPOCH_1900;
         long millis = serial.subtract(BigDecimal.valueOf(days)).multiply(MILLIS_PER_DAY)
                 .setScale(0, RoundingMode.HALF_UP).longValueExact();
+        return excelDate(days,millis,date1904);
+    }
+
+    /** For binary Excel inputs. Fall back to the original decimal at rounding boundaries. */
+    public static LocalDateTime excelDate(double value, boolean date1904) {
+        long days = (long)Math.floor(value);
+        double millis = (value-days)*86400000d;
+        double margin = Math.ulp(value)*86400000d*2 + 0.0000001d;
+        if (Math.abs(millis - Math.floor(millis) - 0.5) <= margin || Math.abs(value) > 1e9)
+            return date(Double.toString(value),true,date1904);
+        return excelDate(days,Math.round(millis),date1904);
+    }
+
+    private static LocalDateTime excelDate(long days,long millis,boolean date1904) {
+        if (!date1904 && days == 60) throw new IllegalArgumentException("Excel's fictitious 1900-02-29");
+        LocalDate epoch = date1904 ? EPOCH_1904 : days < 60 ? EARLY_1900 : EPOCH_1900;
         LocalDate day = epoch.plusDays(days);
         if (millis == 86400000) return day.plusDays(1).atStartOfDay();
         return day.atTime(LocalTime.ofNanoOfDay(millis * 1000000));

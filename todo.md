@@ -4,7 +4,6 @@
 
 ### Typed binding on the shared RowBuffer
 
-  - [ ] XLSB native binding: extend existing exact-integer fast path to floating-point, boolean and other numeric targets, including cached formula results where equivalent. Preserve precision, signed zero and existing text conversion semantics; fall back when needed.
   - [ ] XLSX typed binding: parse numeric values directly from StAX character slices where safe; handle fragmented events and buffer lifetime. Preserve lexical text for string mappings, converters, multiple target mappings and exact decimal semantics.
   - [ ] Shared numeric conversion engine: range-checked primitive parsing for byte/short/int/long and appropriate floating-point/boolean conversions, with exact decimal/scientific notation fallback where required.
   - [ ] Shared Excel date serial engine: prioritize XLSB binary dates and XLSX numeric text dates; avoid String and BigDecimal intermediates where safe, construct target date/time types directly, and coordinate with java.util.Date support. Preserve 1900/1904 epochs, fictitious 1900-02-29 rejection, negative serials, millisecond rounding and day rollover; fall back to exact decimal conversion at uncertain boundaries and preserve converter behavior.

@@ -50,13 +50,9 @@ public final class BulkColumn {
     ProjectedColumn projection() {
         switch (type) {
             case Types.DATE:
-                ProjectedColumn.Decoder date = ProjectedColumn.decoder(LocalDate.class);
-                return new ProjectedColumn(header,(text,excel,epoch) ->
-                        Date.valueOf((LocalDate)date.decode(text,excel,epoch)));
+                return new ProjectedColumn(header,LocalDate.class,value -> Date.valueOf((LocalDate)value));
             case Types.TIMESTAMP:
-                ProjectedColumn.Decoder timestamp = ProjectedColumn.decoder(LocalDateTime.class);
-                return new ProjectedColumn(header,(text,excel,epoch) ->
-                        Timestamp.valueOf((LocalDateTime)timestamp.decode(text,excel,epoch)));
+                return new ProjectedColumn(header,LocalDateTime.class,value -> Timestamp.valueOf((LocalDateTime)value));
             case Types.VARBINARY:
                 return new ProjectedColumn(header,(text,excel,epoch) -> Base64.getDecoder().decode(text));
             default:

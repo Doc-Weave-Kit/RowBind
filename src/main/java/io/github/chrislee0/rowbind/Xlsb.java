@@ -71,12 +71,23 @@ final class Xlsb extends Excel {
                     : kind == BLANK ? RowView.Kind.BLANK : kind == BOOL ? RowView.Kind.BOOLEAN
                     : kind == RK || kind == REAL ? RowView.Kind.NUMBER
                     : kind == ERROR ? RowView.Kind.ERROR : RowView.Kind.STRING;
-                if (kind == RK || kind == REAL) {
-                    double numeric = kind == RK ? rk(in.i32()) : in.real();
-                    if (!Double.isFinite(numeric)) throw new IOException("Non-finite numeric result");
-                    if (Math.abs(numeric) <= 9007199254740991L && numeric == (long)numeric
-                            && sink.putIntegral(col, (long)numeric)) continue;
-                    sink.put(col, number(numeric), cell);
+                if (kind == RK || kind == REAL || kind == BOOL || kind == FORMULA_NUMBER || kind == FORMULA_BOOL) {
+                    boolean formula = kind == FORMULA_NUMBER || kind == FORMULA_BOOL;
+                    boolean flag = kind == BOOL || kind == FORMULA_BOOL;
+                    if (formula) checkCached(row,col);
+                    double numeric;
+                    try {
+                        numeric = flag ? in.u8() : kind == RK ? rk(in.i32()) : in.real();
+                        if (flag && numeric > 1) throw new IOException("Invalid boolean result");
+                        if (!Double.isFinite(numeric)) throw new IOException("Non-finite numeric result");
+                        if (formula) in.formulaTail();
+                    } catch (IOException e) {
+                        if (!formula) throw e;
+                        IOException failure = formulaError(row,col,e.getMessage());
+                        failure.initCause(e);
+                        throw failure;
+                    }
+                    if (!sink.binary(col,numeric,flag)) sink.put(col,numberText(numeric),cell);
                 } else {
                     sink.put(col, value(in, kind, row, col, table), cell);
                 }
@@ -103,12 +114,16 @@ final class Xlsb extends Excel {
         }
     }
 
+    private void checkCached(long row,int col) throws IOException {
+        checkFormula(row,col);
+        if (formulas == RowBind.FormulaPolicy.FORMULA_TEXT)
+            throw formulaError(row,col,"XLSB formula text unavailable");
+    }
+
     private String value(Biff in, int type, long row, int col, SharedStrings table)
             throws IOException, XMLStreamException {
         boolean formula = type >= FORMULA_STRING && type <= FORMULA_ERROR;
-        if (formula) checkFormula(row, col);
-        if (formula && formulas == RowBind.FormulaPolicy.FORMULA_TEXT)
-            throw formulaError(row,col,"XLSB formula text unavailable");
+        if (formula) checkCached(row,col);
         try {
             String result;
             switch (type) {
@@ -119,15 +134,6 @@ final class Xlsb extends Excel {
                 case STRING:
                 case FORMULA_STRING:
                     result = in.wide();
-                    break;
-                case FORMULA_NUMBER:
-                    result = number(in.real());
-                    break;
-                case BOOL:
-                case FORMULA_BOOL:
-                    int flag = in.u8();
-                    if (flag > 1) throw new IOException("Invalid boolean result");
-                    result = flag == 0 ? "0" : "1";
                     break;
                 case FORMULA_ERROR:
                     throw new IOException("Excel error " + error(in.u8()));
@@ -149,8 +155,7 @@ final class Xlsb extends Excel {
         return (raw & 1) == 0 ? value : value / 100.0;
     }
 
-    private static String number(double value) throws IOException {
-        if (!Double.isFinite(value)) throw new IOException("Non-finite numeric result");
+    static String numberText(double value) {
         if (Math.abs(value) <= 9007199254740991L && value == (long) value) return Long.toString((long) value);
         return Double.toString(value);
     }

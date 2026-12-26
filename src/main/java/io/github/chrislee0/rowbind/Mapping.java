@@ -170,7 +170,7 @@ final class Mapping<T> {
         }
         if (columns.isEmpty()) throw new IllegalArgumentException("No matching writable fields");
         lastHeader = new ArrayList<>(header);
-        lastPlan = new BeanPlan<>(model.constructor, columns, slots, width);
+        lastPlan = new BeanPlan<>(model.constructor, columns, slots, width,zone);
         return lastPlan;
     }
 
@@ -210,6 +210,7 @@ final class Mapping<T> {
         final Values.Decoder decoder;
         final Function<String, String> converter;
         final int integralKind;
+        final byte mode;
 
         Column(Field field, int index, int slot, DateTimeFormatter format, Function<String, String> converter, ZoneId zone) {
             this.field = field;
@@ -219,6 +220,7 @@ final class Mapping<T> {
             field.setAccessible(true);
             decoder = Values.decoder(field.getType(), format, zone);
             Class<?> type = field.getType();
+            mode = converter != null || format != null ? RowBuffer.TEXT : RowBuffer.mode(type);
             integralKind = converter != null || format != null ? 0
                     : type == long.class ? 1 : type == Long.class ? 2
                     : type == int.class ? 3 : type == Integer.class ? 4
@@ -253,12 +255,18 @@ final class Mapping<T> {
 
     abstract static class Plan<T> {
         private final int[] slots;
-        final boolean[] integral;
+        final ZoneId zone;
+        private final byte[] modes;
 
-        Plan(int[] slots, int width) {
+        void require(int slot, byte mode) {
+            // Any mixed representation, custom converter or lexical consumer requires text.
+            modes[slot] = modes[slot] == 0 || modes[slot] == mode ? mode : RowBuffer.TEXT;
+        }
+
+        Plan(int[] slots, int width, ZoneId zone) {
             this.slots = slots;
-            integral = new boolean[width];
-            Arrays.fill(integral,1,width,true);
+            this.zone = zone;
+            modes = new byte[width];
         }
 
         int slot(int index) {
@@ -266,10 +274,10 @@ final class Mapping<T> {
         }
 
         int width() {
-            return integral.length;
+            return modes.length;
         }
 
-        boolean acceptsIntegral(int slot) { return integral[slot]; }
+        byte mode(int slot) { return modes[slot]; }
 
         abstract T bind(long row, RowBuffer buffer, boolean excel, boolean date1904, RowScan<?> scan);
     }
@@ -282,13 +290,13 @@ final class Mapping<T> {
         for (int i = 0; i < fields.length; i++) {
             String name = fields[i].header;
             if (fields[i].type == java.util.Date.class)
-                fields[i] = new ProjectedColumn(name,Values.decoder(java.util.Date.class,null,zone)::decode);
+                fields[i] = new ProjectedColumn(name,java.util.Date.class,Values.decoder(java.util.Date.class,null,zone)::decode,fields[i].finish);
             int index = find(names,new Rule(null,false,new String[]{name},null,null));
             if (index < 0) throw new IllegalArgumentException("No header for " + name);
             if (slots[index] == 0) slots[index] = width++;
             indices[i] = index;
         }
-        return new ArrayPlan(slots,width,indices,fields,header,globalConverter);
+        return new ArrayPlan(slots,width,indices,fields,header,globalConverter,zone);
     }
 
     private static final class ArrayPlan extends Plan<Object[]> {
@@ -299,8 +307,8 @@ final class Mapping<T> {
         private final BiFunction<String,String,String> converter;
 
         ArrayPlan(int[] slots, int width, int[] indices, ProjectedColumn[] fields, List<String> header,
-                  BiFunction<String,String,String> converter) {
-            super(slots,width);
+                  BiFunction<String,String,String> converter,ZoneId zone) {
+            super(slots,width,zone);
             this.indices = indices;
             this.fields = fields;
             this.header = header;
@@ -310,8 +318,7 @@ final class Mapping<T> {
             for (int i = 0; i < fields.length; i++) {
                 inputs[i] = slots[indices[i]];
                 Class<?> type = fields[i].type;
-                if (converter != null || (type != Long.class && type != Integer.class))
-                    integral[inputs[i]] = false;
+                require(inputs[i],converter == null ? RowBuffer.mode(type) : RowBuffer.TEXT);
             }
         }
 
@@ -323,17 +330,16 @@ final class Mapping<T> {
                 String text = buffer.text[slot];
                 output[i] = null;
                 try {
-                    if (buffer.tag(slot) == RowBuffer.INTEGER) {
-                        long value = buffer.bits(slot);
-                        if (fields[i].type == Long.class) output[i] = value;
-                        else output[i] = Math.toIntExact(value);
+                    if (buffer.tag(slot) > RowBuffer.TEXT) {
+                        output[i] = buffer.nativeValue(slot,fields[i].type,date1904,zone);
                     } else if (text != null) {
                         if (converter != null) text = converter.apply(text,header.get(indices[i]));
                         if (text != null && !text.isEmpty()) output[i] = fields[i].decoder.decode(text,excel,date1904);
                     }
+                    if (output[i] != null && fields[i].finish != null) output[i] = fields[i].finish.apply(output[i]);
                 } catch (RuntimeException failure) {
-                    scan.error(row,indices[i],fields[i].header,buffer.text[slot] == null
-                            ? Long.toString(buffer.bits(slot)) : buffer.text[slot],failure);
+                    output[i] = null;
+                    scan.error(row,indices[i],fields[i].header,buffer.diagnostic(slot),failure);
                     if (scan.policy == RowBind.ErrorPolicy.COLLECT || scan.policy == RowBind.ErrorPolicy.SKIP_ROW)
                         return null;
                 }
@@ -346,11 +352,11 @@ final class Mapping<T> {
         private final Constructor<T> constructor;
         private final Column[] columns;
 
-        BeanPlan(Constructor<T> constructor, List<Column> columns, int[] slots, int width) {
-            super(slots,width);
+        BeanPlan(Constructor<T> constructor, List<Column> columns, int[] slots, int width, ZoneId zone) {
+            super(slots,width,zone);
             this.constructor = constructor;
             this.columns = columns.toArray(new Column[0]);
-            for (Column column : this.columns) if (column.integralKind == 0) integral[column.slot] = false;
+            for (Column column : this.columns) require(column.slot,column.mode);
         }
 
         T bind(long row, RowBuffer buffer, boolean excel, boolean date1904, RowScan<?> scan) {
@@ -372,6 +378,14 @@ final class Mapping<T> {
                         if (column.assignIntegral(result, integer)) continue;
                         value = Long.toString(integer);
                     }
+                    else if (tag > RowBuffer.TEXT) {
+                        if (tag == RowBuffer.REAL && column.field.getType() == double.class)
+                            column.field.setDouble(result,Double.longBitsToDouble(buffer.bits(column.slot)));
+                        else if (tag == RowBuffer.BOOL && column.field.getType() == boolean.class)
+                            column.field.setBoolean(result,buffer.bits(column.slot) != 0);
+                        else column.field.set(result,buffer.nativeValue(column.slot,column.field.getType(),date1904,zone));
+                        continue;
+                    }
                     if (column.converter != null) {
                         value = column.converter.apply(value);
                         if (value == null || value.isEmpty()) continue;
@@ -380,8 +394,7 @@ final class Mapping<T> {
                 } catch (IllegalAccessException e) {
                     throw new IllegalStateException(e);
                 } catch (RuntimeException e) {
-                    scan.error(row,column.index,column.field.getName(),tag == RowBuffer.INTEGER
-                            ? Long.toString(buffer.bits(column.slot)) : buffer.text[column.slot],e);
+                    scan.error(row,column.index,column.field.getName(),buffer.diagnostic(column.slot),e);
                     switch (scan.policy) {
                         case COLLECT: case SKIP_ROW: return null;
                         case USE_NULL:

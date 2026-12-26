@@ -39,6 +39,7 @@ final class ScanSession<T> implements Closeable {
                     if (autoFinish) finish(exhausted);
                     return false;
                 }
+                scan.checkLength();
                 if (scan.end(row)) return true;
             }
         } catch (XMLStreamException e) {

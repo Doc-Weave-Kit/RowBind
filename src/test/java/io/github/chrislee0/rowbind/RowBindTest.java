@@ -56,6 +56,7 @@ public final class RowBindTest {
             excel(xlsx);
             formulas(xlsx);
             binary(xlsb);
+            nativeBinary(xlsb);
             numericBinding(xlsb);
             streaming(csv,xlsx,xlsb);
             iterators(csv,xlsx,xlsb);
@@ -767,6 +768,32 @@ public final class RowBindTest {
         Short boxedShort;
         byte tiny;
         Byte boxedByte;
+    }
+
+    static class Floating { double id; }
+    static class Serial { LocalDateTime id; }
+    private static void nativeBinary(Path file) throws Exception {
+        double[] numbers = {-0.0,1.25,-0.25,59.99999999999,60,61.5,45000.123456789,
+                Math.nextUp(1.5),Math.nextDown(1.5),0.00000015625};
+        BinaryFixtures.workbook(file,numbers.length,false,0,numbers);
+        List<Floating> rows = RowBind.read(file,Floating.class).readAll();
+        List<Serial> dates = RowBind.read(file,Serial.class).readAll();
+        ProjectedColumn.Decoder decoder = ProjectedColumn.decoder(LocalDateTime.class);
+        try (RowCursor<Object[]> cursor = RowBind.raw(file).reusingCursor(new ProjectedColumn("id",Double.class))) {
+            for (int i=0;i<numbers.length;i++) {
+                eq(numbers[i],rows.get(i).id);
+                eq(numbers[i],cursor.next()[0]);
+                eq(decoder.decode(Double.toString(numbers[i]),true,true),dates.get(i).id);
+            }
+        }
+        try (RowCursor<Object[]> cursor = RowBind.raw(file).sheet(1).headerRow(3).allowFormulas(true)
+                .limit(3).reusingCursor(new ProjectedColumn("ID",Double.class),
+                        new ProjectedColumn("active",Boolean.class))) {
+            eq(Arrays.asList(-9d,true),Arrays.asList(cursor.next()));
+            eq(Arrays.asList(7d,null),Arrays.asList(cursor.next()));
+            eq(Arrays.asList(null,true),Arrays.asList(cursor.next()));
+        }
+        expect(IllegalArgumentException.class,() -> decoder.decode("60.5",true,false),"fictitious");
     }
 
     private static void numericBinding(Path file) throws Exception {
