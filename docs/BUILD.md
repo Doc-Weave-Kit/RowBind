@@ -76,3 +76,41 @@ transitively brings the core and driver. Exclude `com.microsoft.sqlserver:mssql-
 in applications with a visible container driver. The offline scripts install
 no dependencies and publish no packages. Keep internal repositories and
 credentials separate from public publishing.
+
+## Download JARs from GitHub Actions
+
+### Internal GitHub Enterprise Server
+
+1. Import approved sources into the internal repository. Before pushing, copy
+   [ghes-build.yml](ci/ghes-build.yml) over `.github/workflows/build.yml`.
+   In an isolated network, omit the internal copy of `.github/workflows/verify.yml`
+   or adapt its hosted runner and setup-java steps to your local infrastructure.
+2. Confirm Actions and artifact storage are enabled. Match `runs-on` to an
+   authorized Linux runner. The sample requires all three labels `self-hosted`,
+   `linux` and `rowbind`. Install JDK 8, Git, sh and sha256sum. Use self-hosted
+   runners only with trusted source and workflow changes.
+3. Match the template's checkout v4 and upload-artifact v3 examples to your
+   server release and approved internal actions. The offline build does not
+   fetch tools, but Actions needs internal GitHub and artifact storage access.
+4. For the adapter set the repository Actions variable MSSQL_JDBC_JAR to
+   an absolute path on the runner, e.g. `/opt/jdbc/mssql-jdbc-13.6.2.jre8.jar`.
+   Alternatively set the same variable in the runner service environment.
+5. Commit the workflow on the default branch. Open **Actions → Build RowBind
+   offline → Run workflow**. Choose core or all. Download the ZIP from the
+   successful run's **Artifacts** section. Extract and check SHA256SUMS.
+   The template requests 14 days of retention, subject to enterprise policy.
+
+If Actions or artifact uploads are unavailable, use the same scripts on a
+trusted workstation or internal CI server. Follow your company's approval
+process for internal Nexus or Artifactory distribution. Repository write access
+alone does not confer permission to use runners or publish packages.
+
+### GitHub.com hosted runners
+
+[build.yml](../.github/workflows/build.yml) packages both modules on pushes to main
+and tags matching `v*`. Manual **Actions → Build RowBind JARs → Run workflow**
+runs default to core. In all mode Maven fetches the driver version specified
+by the adapter POM. Linux uploads the archives and checksums. Windows separately
+checks `build.bat core`. No driver, Release or Maven Central publication is
+included. Enterprise Cloud installations blocking external downloads can use
+the internal template with their own approved action versions.
