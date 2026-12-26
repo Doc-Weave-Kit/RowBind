@@ -41,6 +41,10 @@ public final class ImportManager {
         return submit(Collections.singletonList(job),() -> {});
     }
 
+    /**
+     * Use one job per file for file progress and time estimates on the returned task.
+     * Concurrent groups do not share timing samples. The success callback is not timed.
+     */
     public ImportTask submit(List<Job> jobs, Runnable onSuccess) {
         Job[] copy = jobs.toArray(new Job[0]);
         for (Job job : copy) Objects.requireNonNull(job);

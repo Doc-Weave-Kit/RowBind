@@ -339,6 +339,23 @@ long count = items.async(256).write(pool, () ->
 
 See [container setup and shutdown](CONTAINERS.md) for profile-free Spring wiring and bounded file groups.
 
+### File progress and time estimates
+
+Submit one job per file. Poll the returned `ImportTask` from a status endpoint. Concurrent groups and retries each start with fresh samples.
+
+```java
+ImportTask task = imports.submit(jobs, this::afterAllFiles);
+int completed = task.getProgress();
+int total = task.getTotalFiles();
+double minutesPerFile = task.getAverageMinutesPerFile();
+long minutesLeft = task.getEstimatedRemainingMinutes();
+```
+
+- The average is the elapsed time spent in each successful job, including reading, transformation and writing. It excludes executor queue time and the success callback. It returns `-1` before the first success. A failed or cancelled group retains the average of completed jobs.
+- The estimate uses the group's reserved workers and the age of each running file. It assigns queued files to the next available workers at the observed mean duration. With four workers and 20 files, if the first four finish together in 10 minutes, the average is 10 and the estimate is 40 minutes. Two minutes into the next four, it is 38.
+- Remaining minutes round up, with a minimum of 1 while files remain. Expect `-1` before the first success, during cancellation and after cancellation or failure. A value of 0 covers completed file work, including `FINALIZING`. Check `getState()` for the outcome and `isTerminated()` for cleanup.
+- A few short files finishing first, varying row expansion, executor contention and blocked JDBC calls can skew estimates. No rows are sampled or counted for timing. File boundaries update the timing and polling reads worker timestamps.
+
 ## Direct projection rules
 
 ```java

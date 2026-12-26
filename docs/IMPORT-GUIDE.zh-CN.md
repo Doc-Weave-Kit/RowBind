@@ -339,6 +339,23 @@ long count = items.async(256).write(pool, () ->
 
 参见[免 Profile 的 Spring 配置、文件并发与停机](CONTAINERS.md)。
 
+### 文件进度与剩余时间
+
+每个文件提交一个 Job，状态接口通过 `ImportManager.submit()` 返回的 `ImportTask` 查询。每批独立统计，重新提交时从头计算。
+
+```java
+ImportTask task = imports.submit(jobs, this::afterAllFiles);
+int completed = task.getProgress();
+int total = task.getTotalFiles();
+double minutesPerFile = task.getAverageMinutesPerFile();
+long minutesLeft = task.getEstimatedRemainingMinutes();
+```
+
+- 平均值只统计成功完成的 Job，从开始执行到返回，包含读取、拆行和写库，排除线程池排队和最后的成功回调。首个文件完成前返回 `-1`。批次失败或取消后仍可查询此前成功文件的平均耗时。
+- 估算使用本批分配的并发数，扣除各文件已运行的时间，再按平均耗时将排队文件分给预计最早空闲的线程。假设 20 个文件由 4 个线程并行导入，前 4 个同时用 10 分钟完成，平均每个文件 10 分钟，剩余约 40 分钟。第二批运行 2 分钟后还剩约 38 分钟。
+- 剩余时间向上取整，仍有文件时最少显示 1 分钟。无样本、取消中、已取消或失败时返回 `-1`。文件全部完成后返回 0，此时可能处于 `FINALIZING`，仍在执行后续操作。用 `getState()` 判断是否成功，用 `isTerminated()` 确认任务组已结束。
+- 小文件先完成、拆行数量差异、线程池繁忙或 JDBC 阻塞都会影响准确度。只在文件开始和完成时记录时间，查询时按工作线程估算，不扫描文件或逐行计时。
+
 ## 直接投影规则
 
 ```java

@@ -14,7 +14,8 @@ public final class ImportTask {
     private final Job[] jobs;
     private Runnable success;
     private final int lanes;
-    private final AtomicInteger next = new AtomicInteger(), completed = new AtomicInteger();
+    private final AtomicInteger next = new AtomicInteger();
+    private final ImportTiming timing;
     private final AtomicInteger remaining;
     private volatile Throwable failure;
     private volatile State state = State.RUNNING;
@@ -23,6 +24,7 @@ public final class ImportTask {
         this.owner = owner;
         this.jobs = jobs;
         this.lanes = lanes;
+        timing = new ImportTiming(lanes);
         this.success = success;
         remaining = new AtomicInteger(lanes);
     }
@@ -31,7 +33,9 @@ public final class ImportTask {
     private static final class Lane implements Runnable {
         private final AtomicReference<ImportTask> pending;
         private final CancellationToken.Registration registration;
-        Lane(ImportTask task) {
+        private final int index;
+        Lane(ImportTask task, int index) {
+            this.index = index;
             pending = new AtomicReference<>(task);
             registration = task.token.onCancel(this::discard);
         }
@@ -43,14 +47,14 @@ public final class ImportTask {
             ImportTask task = pending.getAndSet(null);
             if (task != null) {
                 registration.close();
-                task.work();
+                task.work(index);
             }
         }
     }
 
     void start(Executor executor) {
         for (int i=0;i<lanes;i++) {
-            Lane lane = new Lane(this);
+            Lane lane = new Lane(this,i);
             if (token.isCancelled()) { lane.discard(); continue; }
             try { executor.execute(lane); }
             catch (RuntimeException | Error e) {
@@ -62,15 +66,16 @@ public final class ImportTask {
         }
     }
 
-    private void work() {
+    private void work(int lane) {
         try {
             while (true) {
                 token.run();
                 int index = next.getAndIncrement();
                 if (index >= jobs.length) break;
+                timing.start(lane, System.nanoTime());
                 jobs[index].run(token);
                 token.run();
-                completed.incrementAndGet();
+                timing.complete(lane, System.nanoTime());
             }
         } catch (Throwable e) {
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
@@ -124,7 +129,23 @@ public final class ImportTask {
     public CancellationToken.Registration onCancel(Runnable hook) { return token.onCancel(hook); }
     public boolean isTerminated() { return done.getCount() == 0; }
     public State getState() { return state; }
-    public int getProgress() { return completed.get(); }
+    public int getProgress() { return timing.completed(); }
+    /** One submitted job counts as one file, even if its output expands into many rows. */
+    public int getTotalFiles() { return jobs.length; }
+
+    /** Mean elapsed minutes per successful job, excluding queue time and finalization.
+     * Returns -1 before the first successful job. */
+    public double getAverageMinutesPerFile() { return timing.averageMinutes(); }
+
+    /** Estimated wall minutes for file jobs only, rounded up while work remains.
+     * Returns -1 without a sample or on cancellation/failure, and 0 for finalization/success. */
+    public long getEstimatedRemainingMinutes() {
+        State snapshot = state;
+        if (snapshot == State.FINALIZING || snapshot == State.SUCCEEDED) return 0;
+        if (snapshot != State.RUNNING || token.isCancelled() || failure != null) return -1;
+        return timing.remainingMinutes(jobs.length, System.nanoTime());
+    }
+
     public Throwable failure() { return failure != null ? failure : token.hookFailure(); }
     static long nanos(Duration timeout) {
         if (timeout.isNegative()) throw new IllegalArgumentException("Negative timeout");

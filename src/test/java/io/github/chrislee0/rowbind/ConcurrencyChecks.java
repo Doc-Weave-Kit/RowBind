@@ -9,6 +9,7 @@ import java.util.concurrent.atomic.*;
 public final class ConcurrencyChecks {
     private static void check(boolean ok) { if (!ok) throw new AssertionError(); }
     public static void main(String[] args) throws Exception {
+        timingChecks();
         ContainerThreads.Lookup missing = n -> { throw new NameNotFoundException(n); };
         Executor local = Runnable::run;
         check(new ContainerThreads("Apache Tomcat/9",missing).executor(local) == local);
@@ -23,6 +24,7 @@ public final class ConcurrencyChecks {
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
             ImportManager imports = new ImportManager(pool,2);
+            groupTiming(imports);
             AtomicInteger finished = new AtomicInteger();
             ImportTask group = imports.submit(Collections.nCopies(20,t -> t.run()),finished::incrementAndGet);
             check(group.awaitTermination(Duration.ofSeconds(3)) && group.getProgress()==20 && finished.get()==1);
@@ -30,6 +32,7 @@ public final class ConcurrencyChecks {
             group = imports.submit(Arrays.asList(t -> { began.countDown(); while (!t.isCancelled()) Thread.yield(); },
                     t -> { began.await(); throw new IllegalStateException(); }),finished::incrementAndGet);
             check(group.awaitTermination(Duration.ofSeconds(3)) && group.getState()==ImportTask.State.FAILED);
+            check(group.getEstimatedRemainingMinutes()==-1);
             check(finished.get()==1 && group.failure() instanceof IllegalStateException);
             CountDownLatch blocked = new CountDownLatch(1), release = new CountDownLatch(1);
             group = imports.submit(t -> { blocked.countDown(); release.await(); });
@@ -63,5 +66,63 @@ public final class ConcurrencyChecks {
             check(NumberSlice.parse(sparse,1,RowBuffer.DECIMAL,decimal,1,9,false,false));
             check(new java.math.BigDecimal("-1.230e+4").equals(sparse.nativeValue(1,RowBuffer.target(java.math.BigDecimal.class),false,null)));
         System.out.println("Concurrency checks passed");
+    }
+
+    private static void timingChecks() {
+        long min = TimeUnit.MINUTES.toNanos(1);
+        ImportTiming timing = new ImportTiming(4);
+        check(timing.averageMinutes()==-1 && timing.remainingMinutes(20,0)==-1);
+        for (int i=0;i<4;i++) timing.start(i,0);
+        for (int i=0;i<4;i++) timing.complete(i,10*min);
+        check(timing.averageMinutes()==10 && timing.remainingMinutes(20,10*min)==40);
+        for (int i=0;i<4;i++) timing.start(i,10*min);
+        check(timing.remainingMinutes(20,12*min)==38);
+        // A partial last round still needs a full file on the first available worker.
+        check(timing.remainingMinutes(9,12*min)==18);
+        check(timing.remainingMinutes(8,12*min+1)==8);
+        timing.complete(0,13*min);
+        timing.complete(1,14*min);
+        check(timing.averageMinutes()==47.0/6);
+        check(timing.remainingMinutes(8,15*min)==3);
+        timing.start(0,15*min);
+        check(timing.remainingMinutes(10,15*min)==8);
+        timing.start(1,15*min);
+        check(timing.remainingMinutes(10,24*min)==1);
+        ImportTiming single = new ImportTiming(1);
+        single.start(0,-min);
+        single.complete(0,min/2);
+        check(single.averageMinutes()==1.5 && single.remainingMinutes(4,min)==5);
+        check(single.remainingMinutes(1,min)==0);
+    }
+
+    private static void groupTiming(ImportManager imports) throws Exception {
+        CountDownLatch ready = new CountDownLatch(2), release = new CountDownLatch(1);
+        CountDownLatch publishing = new CountDownLatch(1), finish = new CountDownLatch(1);
+        ImportManager.Job blocked = t -> { ready.countDown(); release.await(); };
+        ImportTask task = imports.submit(Arrays.asList(t -> {},blocked,blocked), () -> {
+            publishing.countDown();
+            try { finish.await(); }
+            catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        });
+        try {
+            check(ready.await(3,TimeUnit.SECONDS));
+            check(task.getTotalFiles()==3 && task.getProgress()==1);
+            check(task.getAverageMinutesPerFile()>=0 && task.getEstimatedRemainingMinutes()>=1);
+            release.countDown();
+            check(publishing.await(3,TimeUnit.SECONDS));
+            check(task.getState()==ImportTask.State.FINALIZING && task.getEstimatedRemainingMinutes()==0);
+        } finally { release.countDown(); finish.countDown(); }
+        check(task.awaitTermination(Duration.ofSeconds(3)) && task.getEstimatedRemainingMinutes()==0);
+        check(task.getState()==ImportTask.State.SUCCEEDED && task.getProgress()==3);
+
+        CountDownLatch entered = new CountDownLatch(1), unblock = new CountDownLatch(1);
+        ImportTask fresh = imports.submit(t -> { entered.countDown(); unblock.await(); });
+        try {
+            check(entered.await(3,TimeUnit.SECONDS));
+            check(fresh.getAverageMinutesPerFile()==-1 && fresh.getEstimatedRemainingMinutes()==-1);
+            check(fresh.cancel() && fresh.getEstimatedRemainingMinutes()==-1);
+        } finally { unblock.countDown(); }
+        check(fresh.awaitTermination(Duration.ofSeconds(3)) && fresh.getProgress()==0);
+        check(fresh.getState()==ImportTask.State.CANCELLED && fresh.getEstimatedRemainingMinutes()==-1);
     }
 }
