@@ -5,16 +5,6 @@ Breaking changes are welcome. Reuse the parsers and projection plans. Update bot
 language guides, examples and tests with each change, then remove the finished item.
 See [measurements](benchmarks/README.md) and [integration status](docs/STREAMING-BULK-COPY-DESIGN.md).
 
-## P0 — shutdown and failure handling first
-
-- [ ] Exercise delayed pool acquisition and blocked abort against controlled fakes. Supply a bounded acquisition strategy for pools without a configured wait limit.
-- [ ] Exercise stuck rollback and close. Track late JDBC cleanup without returning an in-use connection to its pool.
-- [ ] Track producers beyond a timed-out join and expose live workers and stalled stages. Stress uncooperative I/O and failed abort.
-
-## P0 — common APIs
-
-- [ ] Add a report-returning terminal covering synchronous factory-open and producer startup failures as well as the existing onReport delivery.
-
 ## P0 — throughput and allocation
 
 - [ ] Measure compiled snapshot strategies for stable schemas against the generic checked copier. Retain mutable-value isolation.

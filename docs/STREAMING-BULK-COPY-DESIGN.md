@@ -168,3 +168,5 @@ Bulk Copy now accepts shared cancellation, a caller-only check, Duration timeout
 Fluent field rules replace positional overloads. Owned projection arrays, direct Bulk Copy aliases, computed columns and lazy map/transform shortcuts passed Java 8 offline tests across the three driver versions.
 
 Bounded blocks, sparse reset, shared native date decoding, decimal slices and cell attribute scanning are implemented. [Offline results](../benchmarks/README.md) include mixed throughput results. No server claim follows from these runs.
+
+Java 8 proxy tests now cover acquisition after timeout, blocked rollback, close, rejected abort and late producer exit. Dedicated cross-thread local pools may opt into bounded resource waits. See [deployment restrictions](CONTAINERS.md).

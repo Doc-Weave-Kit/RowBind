@@ -37,9 +37,17 @@ final class BulkInput implements Iterator<Object[]>, AutoCloseable {
     private volatile boolean stopping, done;
     private Object[] pending;
 
+    final ImportReport.Status status = new ImportReport.Status();
+    private boolean timing;
+    private long stopStarted;
+    long remaining() {
+        if (!timing) { stopStarted = System.nanoTime(); timing = true; }
+        return Math.max(0,config.wait-(System.nanoTime()-stopStarted));
+    }
+
     final long start = System.nanoTime();
     volatile long sourceRows, errors;
-    long transformed;
+    volatile long transformed;
     long committed, sent;
     ImportReport.Outcome outcome = ImportReport.Outcome.LOCAL;
     private final ImportOptions config;
@@ -60,6 +68,7 @@ final class BulkInput implements Iterator<Object[]>, AutoCloseable {
             if (config.blockRows > 1) free = new ArrayBlockingQueue<>(capacity);
             worker = Objects.requireNonNull(config.threads.newThread(() -> produce(source)),"producer thread");
             if (worker.getState() != Thread.State.NEW) throw new IllegalStateException("Expected a new thread");
+            status.producer = new java.lang.ref.WeakReference<>(worker);
             worker.start();
         } catch (RuntimeException | Error start) {
             if (owned != null) {
@@ -87,7 +96,7 @@ final class BulkInput implements Iterator<Object[]>, AutoCloseable {
     private void requestAbort() {
         if (config.abort == null) return;
         try { config.abort.execute(this::abort); }
-        catch (RuntimeException e) { record(e); }
+        catch (RuntimeException e) { status.error = e; record(e); }
     }
 
     private synchronized void abort() {
@@ -95,7 +104,7 @@ final class BulkInput implements Iterator<Object[]>, AutoCloseable {
         Connection connection = attached;
         attached = null;
         try { connection.abort(config.abort); }
-        catch (SQLException | RuntimeException e) { record(e); }
+        catch (SQLException | RuntimeException e) { status.error = e; record(e); }
     }
 
     void beginCommit() {
@@ -287,10 +296,10 @@ final class BulkInput implements Iterator<Object[]>, AutoCloseable {
             if (!done) worker.interrupt();
         }
         boolean interrupted = Thread.interrupted();
-        long deadline = System.nanoTime()+config.wait;
+
         try {
             while (worker.isAlive()) {
-                long remaining = deadline-System.nanoTime();
+                long remaining = remaining();
                 if (remaining <= 0)
                     throw new IllegalStateException("Producer termination unconfirmed for "+worker.getName());
                 try { worker.join(Math.max(1,TimeUnit.NANOSECONDS.toMillis(remaining))); }

@@ -41,6 +41,12 @@ public final class ConcurrencyChecks {
             check(finished.get()==2 && !pool.isShutdown());
             try { imports.submit(t -> {}); throw new AssertionError(); }
             catch (RejectedExecutionException expected) { }
+            List<Runnable> queue = new ArrayList<>();
+            ImportManager waiting = new ImportManager(queue::add,1);
+            ImportTask queued = waiting.submit(t -> { throw new AssertionError(); });
+            check(waiting.shutdown(Duration.ZERO) && queued.isTerminated());
+            queue.get(0).run();
+            check(queued.getState()==ImportTask.State.CANCELLED);
             ImportManager reject = new ImportManager(r -> {throw new RejectedExecutionException();},1);
             try { reject.submit(t -> {}); throw new AssertionError(); }
             catch (RejectedExecutionException expected) { check(reject.shutdown(Duration.ZERO)); }

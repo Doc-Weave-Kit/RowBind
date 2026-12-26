@@ -11,7 +11,8 @@ final class ImportOptions {
     ThreadFactory threads;
     Runnable check;
     CancellationToken token;
-    Executor abort;
+    Executor abort, resources;
+    long acquire;
     long wait = TimeUnit.SECONDS.toNanos(5);
     Consumer<ImportReport> report;
     ImportOptions() {}
@@ -22,6 +23,8 @@ final class ImportOptions {
         check = other.check;
         token = other.token;
         abort = other.abort;
+        resources = other.resources;
+        acquire = other.acquire;
         wait = other.wait;
         report = other.report;
     }

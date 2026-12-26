@@ -97,3 +97,29 @@ callbacks, pool waits, driver calls or cleanup can outlive a shutdown deadline.
 连接池获取、驱动写入、等待生产者退出和应用停机分别计时。只有明确支持 JDBC abort
 和连接淘汰的独占数据源才能启用 abortOnCancel，必须使用独立清理池。
 取消无法撤回已提交的窗口，在途提交结果可能未知。任务退出时仍需检查生产者是否终止。
+
+### Optional resource deadlines / 可选的资源时限
+
+Prefer pool-native acquisition and network timeouts. For a dedicated local
+DataSource that **explicitly supports** acquiring, using and closing a connection
+on different threads, use `connectionTimeout(Duration.ofSeconds(10), resources)`.
+Do not enable this for JTA, thread-bound or unverified container data sources.
+Supply a separate live asynchronous executor with capacity for cleanup and
+a rejection policy that throws. Never use caller-runs or discard policies.
+Keep it running until resourceStage() is idle. A rejected cleanup falls back
+to the owner thread to prevent connection leaks and may exceed the timeout.
+
+Acquisition has a separate budget. Rollback, close and producer join share
+shutdownTimeout when offloading resources. A late acquisition closes its own
+connection. A blocked driver call can outlive the wait and is never treated as
+a confirmed rollback. Inspect resourceStage(), resourceError() and isProducerAlive()
+on the report. Use tryWrite(pool, file) for failure-as-data, including open
+failures. Check report.failure before continuing. Ordinary write throws.
+A cancelled queued job is disarmed even when its executor never starts it.
+
+优先配置连接池自身获取超时和网络超时。只有连接池明确支持跨线程借用、使用和归还独占连接时，
+才开启 connectionTimeout 并提供独立、持续可用、拒绝时抛异常的异步资源池。
+JTA、线程绑定或尚未验证的容器数据源不要开启。获取单独计时，回滚、关闭和生产者退出共享
+shutdownTimeout。资源池拒绝清理时为避免泄漏会在当前线程清理，可能超过时限。
+tryWrite 将包括打开失败在内的异常记录到 failure。继续处理前检查该字段、资源阶段、
+清理错误和生产者存活状态。超时不能证明数据库调用已结束。

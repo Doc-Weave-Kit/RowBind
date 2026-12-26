@@ -27,13 +27,36 @@ public final class ImportTask {
         remaining = new AtomicInteger(lanes);
     }
 
+    // Whichever side claims a queued lane owns its single exit signal.
+    private static final class Lane implements Runnable {
+        private final AtomicReference<ImportTask> pending;
+        private final CancellationToken.Registration registration;
+        Lane(ImportTask task) {
+            pending = new AtomicReference<>(task);
+            registration = task.token.onCancel(this::discard);
+        }
+        void discard() {
+            ImportTask task = pending.getAndSet(null);
+            if (task != null) task.exit();
+        }
+        public void run() {
+            ImportTask task = pending.getAndSet(null);
+            if (task != null) {
+                registration.close();
+                task.work();
+            }
+        }
+    }
+
     void start(Executor executor) {
         for (int i=0;i<lanes;i++) {
-            if (token.isCancelled()) { exit(); continue; }
-            try { executor.execute(this::work); }
+            Lane lane = new Lane(this);
+            if (token.isCancelled()) { lane.discard(); continue; }
+            try { executor.execute(lane); }
             catch (RuntimeException | Error e) {
                 fail(e);
-                for (;i<lanes;i++) exit();
+                lane.discard();
+                for (int j=i+1;j<lanes;j++) exit();
                 throw e;
             }
         }

@@ -86,6 +86,15 @@ public final class RowBindBulkCopy {
         return with(c -> c.abort = Objects.requireNonNull(cleanupExecutor));
     }
 
+    /** Dedicated, thread-independent local pools only. Supply a separate live asynchronous executor. */
+    public RowBindBulkCopy connectionTimeout(Duration timeout, Executor resources) {
+        if (timeout.isNegative() || timeout.isZero()) throw new IllegalArgumentException("Positive timeout required");
+        return with(c -> {
+            c.acquire = timeout.toNanos();
+            c.resources = Objects.requireNonNull(resources);
+        });
+    }
+
     public RowBindBulkCopy shutdownTimeout(Duration wait) {
         if (wait.isNegative()) throw new IllegalArgumentException("Negative timeout");
         return with(c -> c.wait = wait.toNanos());
@@ -194,6 +203,22 @@ public final class RowBindBulkCopy {
         }
     }
 
+    /** Capture operation failures as data. Inspect failure before scheduling follow-up work. */
+    public ImportReport tryWrite(DataSource pool, Path path) {
+        return tryWrite(pool,() -> schema.project(RowBind.raw(path)));
+    }
+
+    public ImportReport tryWrite(DataSource pool, CursorFactory source) {
+        long start = System.nanoTime();
+        ImportReport[] result = new ImportReport[1];
+        try { onReport(r -> result[0] = r).write(pool,source); }
+        catch (IOException | SQLException | RuntimeException failure) {
+            if (result[0] == null) result[0] = new ImportReport(start,failure);
+        }
+        if (config.report != null) config.report.accept(result[0]);
+        return result[0];
+    }
+
     /** Direct file import. Required headers default to destination names unless from() overrides them. */
     public long write(DataSource pool, Path file) throws IOException, SQLException {
         return write(pool,RowBind.raw(file));
@@ -281,8 +306,8 @@ public final class RowBindBulkCopy {
                     return data.rowsRead();
                 }
                 if (!input.hasNext()) return 0;
-                try (Connection connection = pool.getConnection();
-                     CancellationToken.Registration abort = input.attach(connection)) {
+                try (JdbcLease lease = new JdbcLease(pool,config,input)) {
+                    Connection connection = lease.connection;
                     input.check();
                     connection.setAutoCommit(false);
                     try {
@@ -309,11 +334,7 @@ public final class RowBindBulkCopy {
                         return total;
                     } catch (SQLException | RuntimeException | Error failure) {
                         Throwable first = input.stop(failure);
-                        try { connection.rollback(); }
-                        catch (SQLException | RuntimeException | Error cleanup) {
-                            input.outcome = ImportReport.Outcome.UNKNOWN;
-                            if (cleanup != first) first.addSuppressed(cleanup);
-                        }
+                        lease.rollback = true;
                         throw BulkInput.propagate(first);
                     }
                 }
