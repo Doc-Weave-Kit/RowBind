@@ -85,6 +85,18 @@ final class Mapping<T> {
         model = (Model<T>) MODELS.get(type);
     }
 
+    Mapping(Mapping<T> source) {
+        model = source.model;
+        rules.putAll(source.rules);
+        zone = source.zone;
+        caseSensitive = source.caseSensitive;
+        ignoreWhitespace = source.ignoreWhitespace;
+        prefix = source.prefix;
+        duplicates = source.duplicates;
+        globalConverter = source.globalConverter;
+        unicode = source.unicode;
+    }
+
     void caseSensitive(boolean enabled) {
         caseSensitive = enabled;
         lastPlan = null;

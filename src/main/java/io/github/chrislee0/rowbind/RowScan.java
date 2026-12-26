@@ -23,6 +23,8 @@ final class RowScan<T> {
     private final Consumer<ReadReport> listener;
     private final long interval, millis;
     private long last = start;
+    boolean headerOnly;
+    List<String> headers() { return header; }
     private List<String> header = new ArrayList<>();
     private Mapping.Plan<T> plan;
     private RowBuffer buffer;
@@ -161,6 +163,7 @@ final class RowScan<T> {
             if (number < headerRow) { header.clear(); return false; }
             if (number != headerRow) throw new IllegalArgumentException("Missing header row " + headerRow);
             header = Collections.unmodifiableList(header);
+            if (headerOnly) return true;
             if (mapping == null) {
                 buffer = new RowBuffer(header.size(),true);
             } else {

@@ -51,6 +51,70 @@ public final class RowCursor<T> implements Iterator<T>, AutoCloseable {
         },false);
     }
 
+    public RowCursor<T> filter(java.util.function.Predicate<? super T> keep) {
+        return mapMulti((value,out) -> { if (keep.test(value)) out.accept(value); });
+    }
+
+    public <R> RowCursor<R> flatMap(Function<? super T,? extends Iterator<? extends R>> mapper) {
+        return transform(input -> new Flatten<>(input,Objects.requireNonNull(mapper)));
+    }
+
+    private static final class Flatten<T,R> implements Iterator<R>, AutoCloseable {
+        final Iterator<T> source;
+        final Function<? super T,? extends Iterator<? extends R>> mapper;
+        Iterator<? extends R> current;
+        Flatten(Iterator<T> source, Function<? super T,? extends Iterator<? extends R>> mapper) {
+            this.source = source;
+            this.mapper = mapper;
+        }
+        public boolean hasNext() {
+            while (current == null || !current.hasNext()) {
+                close();
+                if (!source.hasNext()) return false;
+                current = Objects.requireNonNull(mapper.apply(source.next()));
+            }
+            return true;
+        }
+        public R next() { return current.next(); }
+        public void close() {
+            Iterator<?> inner = current;
+            current = null;
+            if (inner instanceof AutoCloseable) {
+                try { ((AutoCloseable)inner).close(); }
+                catch (RuntimeException e) { throw e; }
+                catch (Exception e) {
+                    if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+                    throw new IllegalStateException("Closing nested iterator",e);
+                }
+            }
+        }
+    }
+
+    /** Reuses one buffer for a source row. For unbounded expansion prefer flatMap. */
+    public <R> RowCursor<R> mapMulti(java.util.function.BiConsumer<? super T,java.util.function.Consumer<R>> mapper) {
+        return transform(input -> {
+            Objects.requireNonNull(mapper);
+            return new Iterator<R>() {
+                private final java.util.ArrayList<R> buffer = new java.util.ArrayList<>();
+                private final java.util.function.Consumer<R> emit = value -> {
+                    if ((buffer.size() & 255)==255) root.scan.checkpoint();
+                    buffer.add(value);
+                };
+                private int index;
+                public boolean hasNext() {
+                    while (index == buffer.size()) {
+                        if (!input.hasNext()) return false;
+                        buffer.clear();
+                        index = 0;
+                        mapper.accept(input.next(),emit);
+                    }
+                    return true;
+                }
+                public R next() { return buffer.set(index++,null); }
+            };
+        });
+    }
+
     /** Invoke the factory once. Only consume and close the returned outermost iterator. */
     public <R> RowCursor<R> transform(Function<? super Iterator<T>, ? extends Iterator<R>> factory) {
         return derive(factory,true);

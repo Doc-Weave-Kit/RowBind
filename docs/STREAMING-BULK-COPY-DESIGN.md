@@ -170,3 +170,5 @@ Fluent field rules replace positional overloads. Owned projection arrays, direct
 Bounded blocks, sparse reset, shared native date decoding, decimal slices and cell attribute scanning are implemented. [Offline results](../benchmarks/README.md) include mixed throughput results. No server claim follows from these runs.
 
 Java 8 proxy tests now cover acquisition after timeout, blocked rollback, close, rejected abort and late producer exit. Dedicated cross-thread local pools may opt into bounded resource waits. See [deployment restrictions](CONTAINERS.md).
+
+Reader templates now create independent file sessions. Metadata-only sheet enumeration, header reads, bounded input staging, filter, flatMap and mapMulti passed the Java 8 workflow suite.

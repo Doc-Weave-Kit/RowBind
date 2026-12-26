@@ -27,6 +27,20 @@ abstract class Excel implements RowSource {
         this.zip = zip;
     }
 
+    private java.util.List<String> names;
+
+    static java.util.List<String> names(Path path, boolean binary, RowScan<?> scan) throws IOException {
+        try (PackageInput zip = new PackageInput(path,scan)) {
+            if (zip.size() > scan.limits.entries) throw new IOException("ZIP entry limit exceeded");
+            Excel book = binary ? new Xlsb(zip) : new Xlsx(zip);
+            book.names = new java.util.ArrayList<>();
+            String workbook = book.workbookPath();
+            book.relationships(workbook);
+            book.select(workbook);
+            return java.util.Collections.unmodifiableList(book.names);
+        } catch (XMLStreamException e) { throw new IOException("Invalid workbook",e); }
+    }
+
     static Excel open(Path path, boolean binary, int index, String name, RowScan<?> sink) throws IOException {
         PackageInput zip = new PackageInput(path,sink);
         try {
@@ -69,6 +83,7 @@ abstract class Excel implements RowSource {
     final boolean selectSheet(String id, String name) {
         String part = worksheets.get(id);
         if (part == null) return false;
+        if (names != null) { names.add(name); return false; }
         if (wantedName == null ? wanted-- != 0 : !wantedName.equals(name)) return false;
         selected = part;
         sheetName = name;

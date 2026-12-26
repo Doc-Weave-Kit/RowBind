@@ -13,15 +13,12 @@ See [measurements](benchmarks/README.md) and [integration status](docs/STREAMING
 
 ## P1 — concurrency and ownership
 
-- [ ] Separate immutable reusable read configurations from per-file mutable sessions and test concurrent reuse.
 - [ ] Document and stress pool starvation and lock cycles. Cover producers acquiring a second connection, database locks across queue waits, application locks held while joining and jobs awaiting children in the same saturated executor. Keep admission within connection and worker budgets.
 - [ ] Define propagation and cleanup of MDC, user context and ThreadLocal state. Never transfer Spring transaction state or JDBC connections to a producer. Test class-loader release on redeploy and cleanup on interrupted or exceptional exits.
 - [ ] Specify snapshot ownership for nested arrays, mutable custom values and reused row views. Reject unsafe values or require explicit copiers. Test mutation after enqueue and reuse after cancellation.
 
 ## P1 — everyday workflows
 
-- [ ] Add lazy filter, flatMap and Java 8 mapMulti conveniences alongside transform. Test zero, one and many outputs without per-row collections.
-- [ ] Add headers() and sheetNames() shortcuts. Define File and InputStream overloads, close ownership, repeatability and temporary-file cleanup on every exit.
 - [ ] Separate read, transform, driver and committed progress. Include source file, sheet, input row, split ordinal and destination column in actionable diagnostics.
 
 ## P1 — measured hot paths
@@ -33,7 +30,6 @@ See [measurements](benchmarks/README.md) and [integration status](docs/STREAMING
 
 ## P2 — orchestration and experiments
 
-- [ ] Provide immutable templates for per-file reader settings.
 - [ ] Measure stage times for read, parse, transform, queue wait and write. Compare MethodHandle and LambdaMetafactory with reflection, and evaluate sharing immutable plans across files without retaining class loaders.
 - [ ] Benchmark a specialized XLSX tokenizer and UTF-8 byte parsing against existing parsers before adopting either. Evaluate selective shared-string loading and column-local dictionaries under strict memory limits.
 - [ ] Compare batch object pooling, adaptive queue sizing, throughput-based backpressure, dynamic file concurrency and a lock-free SPSC queue against the bounded ArrayBlockingQueue baseline. Require measurable gains and equivalent shutdown behavior.

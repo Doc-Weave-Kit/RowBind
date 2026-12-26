@@ -105,3 +105,26 @@ Keep `map("owner","Owner","Name")` for ordered aliases. Replace positional overl
 with `map(RowBind.field("due").prefix().duplicates(RowBind.Duplicate.FIRST).format("dd/MM/yyyy").convert(String::trim).from("Due"))`.
 Use `RowBind.arrays(path, new ProjectedColumn("id", Long.class))` for owned arrays
 in cursors, preview(n), first() and batches. Only reusingCursor borrows the array.
+
+## File sessions
+
+```java
+Function<Path,RowBind<Item>> open = RowBind.read(sample,Item.class)
+    .map("id","Record ID","ID").template();
+List<String> sheets = open.apply(book).sheetNames();
+List<String> headers = open.apply(book).sheet(0).headers();
+try (RowCursor<Long> ids = open.apply(book).cursor()
+        .filter(row -> row.id > 0)
+        .<Long>mapMulti((row,emit) -> emit.accept((long)row.id))) {
+    while (ids.hasNext()) consume(ids.next());
+}
+```
+
+A template snapshots configuration. Each apply returns an independent reader.
+Captured converters, progress listeners and cancellation checks remain shared.
+File overloads delegate to Path. `RowBind.withInput(stream,".xlsx",maxBytes,
+p -> RowBind.raw(p).preview(10))` stages bounded input on disk and deletes it
+when the callback exits. The caller closes the stream. Never return a live cursor.
+flatMap takes a function returning an iterator and closes AutoCloseable children.
+mapMulti reuses one buffer for a source row, so use flatMap for unbounded splits.
+Never retain the emitter or mutate already emitted values.

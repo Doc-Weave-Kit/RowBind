@@ -109,3 +109,23 @@ DTO 和类型投影支持 `java.util.Date`。无时区的输入默认按创建 r
 `map(RowBind.field("due").prefix().duplicates(RowBind.Duplicate.FIRST).format("dd/MM/yyyy").convert(String::trim).from("Due"))`。
 `RowBind.arrays(path, new ProjectedColumn("id", Long.class))` 支持独立数组、
 cursor、preview(n)、first() 和分批保存。仅 reusingCursor 复用数组。
+
+## 按文件创建会话
+
+```java
+Function<Path,RowBind<Item>> open = RowBind.read(sample,Item.class)
+    .map("id","Record ID","ID").template();
+List<String> sheets = open.apply(book).sheetNames();
+List<String> headers = open.apply(book).sheet(0).headers();
+try (RowCursor<Long> ids = open.apply(book).cursor()
+        .filter(row -> row.id > 0)
+        .<Long>mapMulti((row,emit) -> emit.accept((long)row.id))) {
+    while (ids.hasNext()) consume(ids.next());
+}
+```
+
+template 冻结配置，每次 apply 返回独立读取器。转换器和回调对象仍共享，必须线程安全。
+File 重载委托给 Path。`RowBind.withInput(stream,".xlsx",maxBytes,
+p -> RowBind.raw(p).preview(10))` 限量暂存输入到磁盘，回调结束即删除，输入流由调用方关闭。
+禁止返回仍在使用的游标。flatMap 逐个读取并关闭可关闭的子迭代器。mapMulti 按源行复用一个缓冲区，
+不能留存 emit 或修改已发出的值。单行拆分数量很大时使用 flatMap。

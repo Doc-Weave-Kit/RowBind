@@ -1,6 +1,9 @@
 package io.github.chrislee0.rowbind;
 
 import java.io.IOException;
+import java.io.File;
+import java.io.InputStream;
+import java.nio.file.Files;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -45,6 +48,39 @@ public final class RowBind<T> {
     int retention = 100;
     java.util.function.Consumer<ReadReport> listener;
     private volatile ReadReport last;
+
+    public static RowBind<RowView> raw(File file) { return raw(file.toPath()); }
+    public static <T> RowBind<T> read(File file, Class<T> type) { return read(file.toPath(),type); }
+    public static RowBind<Object[]> arrays(File file, ProjectedColumn... columns) {
+        return arrays(file.toPath(),columns);
+    }
+
+    @FunctionalInterface
+    public interface InputAction<R,E extends Exception> { R read(Path staged) throws E; }
+
+    /** Borrow input. The staged path and all its cursors must stay within the callback. */
+    public static <R,E extends Exception> R withInput(InputStream input, String suffix, long maxBytes,
+            InputAction<R,E> action) throws IOException,E {
+        if (!(".csv".equals(suffix) || ".xlsx".equals(suffix) || ".xlsb".equals(suffix)) || maxBytes<1)
+            throw new IllegalArgumentException("Expected .csv, .xlsx or .xlsb and a positive size limit");
+        Objects.requireNonNull(input);
+        Objects.requireNonNull(action);
+        Path file = Files.createTempFile("rowbind-",suffix);
+        try (java.io.Closeable cleanup = () -> Files.deleteIfExists(file)) {
+            try (java.io.OutputStream out = Files.newOutputStream(file)) {
+                byte[] block = new byte[32768];
+                while (true) {
+                    CancellationToken.checkInterrupt();
+                    int n = input.read(block);
+                    if (n<0) break;
+                    if (n==0 || n>maxBytes) throw new IOException("Input stalled or exceeded size limit");
+                    out.write(block,0,n);
+                    maxBytes -= n;
+                }
+            }
+            return action.read(file);
+        }
+    }
 
     public static RowBind<RowView> raw(Path file) { return new RowBind<>(file,RowView.class); }
     /** Zone for java.util.Date fields and projections. Defaults to the system zone at reader creation. */
@@ -106,13 +142,65 @@ public final class RowBind<T> {
 
     private RowBind(Path file, Class<T> type) {
         this.file = Objects.requireNonNull(file, "file");
-        String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
-        if (name.endsWith(".csv")) format = Format.CSV;
-        else if (name.endsWith(".xlsx")) format = Format.XLSX;
-        else if (name.endsWith(".xlsb")) format = Format.XLSB;
-        else throw new IllegalArgumentException("Expected .xlsx, .xlsb or .csv: " + file);
+        format = format(file);
         raw = type == RowView.class;
         mapping = new Mapping<>(type,raw || type == Object[].class);
+    }
+
+    private static Format format(Path file) {
+        String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
+        if (name.endsWith(".csv")) return Format.CSV;
+        else if (name.endsWith(".xlsx")) return Format.XLSX;
+        else if (name.endsWith(".xlsb")) return Format.XLSB;
+        else throw new IllegalArgumentException("Expected .xlsx, .xlsb or .csv: " + file);
+    }
+
+    private RowBind(Path path, RowBind<T> from) {
+        file = path;
+        format = format(path);
+        raw = from.raw;
+        mapping = new Mapping<>(from.mapping);
+        projection = from.projection;
+        charset = from.charset;
+        sheetIndex = from.sheetIndex;
+        sheetName = from.sheetName;
+        batchSize = from.batchSize;
+        limit = from.limit;
+        headerRow = from.headerRow;
+        check = from.check;
+        storage = from.storage;
+        formulas = from.formulas;
+        policy = from.policy;
+        limits = from.limits;
+        budget = from.budget;
+        threshold = from.threshold;
+        interval = from.interval;
+        millis = from.millis;
+        retention = from.retention;
+        listener = from.listener;
+    }
+
+    /** A frozen configuration. User-supplied callbacks must be safe for concurrent use. */
+    public synchronized Function<Path,RowBind<T>> template() {
+        mutable();
+        RowBind<T> snapshot = new RowBind<>(file,this);
+        return path -> new RowBind<>(path,snapshot);
+    }
+
+    public List<String> headers() throws IOException {
+        try (ScanSession<RowView> session = open(Long.MAX_VALUE,null)) {
+            session.scan.headerOnly = true;
+            session.advance(false);
+            return session.scan.headers();
+        }
+    }
+
+    public List<String> sheetNames() throws IOException {
+        checkExcel();
+        RowBind<T> snapshot = template().apply(file);
+        RowScan<T> scan = new RowScan<>(snapshot,null,headerRow,true);
+        scan.checkpoint();
+        return Excel.names(file,format==Format.XLSB,scan);
     }
 
     public static <T> RowBind<T> read(Path file, Class<T> type) {
