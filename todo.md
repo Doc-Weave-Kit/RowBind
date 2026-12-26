@@ -31,6 +31,12 @@ RowBind.read(file, SourceRecord.class)
 - [ ] Define `optional()` as source-header optionality only, independent of SQL nullability and `.required()` value validation. Missing optional headers must not allocate a source slot or invoke a text converter. Preserve `.constant(...)`, `.computed(...)` and custom map/transform behavior. Reject an import with no matched source headers unless the existing explicit constant/computed-only policy allows it.
 - [ ] Add CSV/XLSX/XLSB tests for present/missing optional headers, aliases, defaultValue, required, duplicate headers, invalid values, and mixed required/optional projections. Update English and Chinese import guides with `varchar("dataType", 255).optional()` and `.optional().defaultValue("Unknown")` examples.
 
+## P1 — Safe constant and default value coercion
+
+- [ ] Share a type-aware coercion mechanism between `BulkColumn.constant(Object)` and `defaultValue(Object)`. Normalize values to the declared JDBC/Java target type once during configuration or plan compilation, never per row. Preserve null and already-compatible values.
+- [ ] Accept safe numeric conversions, including `tinyint("dataType").constant(0)` and `smallint(...).constant(1)` to Short, `bigint(...).constant(100)` to Long, and numeric 0/1 to Boolean for bit. Reject overflow, fractional values for integral targets, non-finite numbers, invalid bit values and silent truncation or unintended precision loss. Validate tinyint range 0–255 independently of Java Short range. Preserve existing schema, charset, length, precision and scale validation semantics.
+- [ ] Keep coercion independent of per-row validation level for invalid numeric conversions; provide clear configuration errors naming the column, target type and reason. Do not change custom map/transform output contracts. Add boundary, null, exact conversion, invalid conversion and default/constant parity tests, and update English/Chinese import documentation.
+
 See [measurements and experiment decisions](benchmarks/README.md),
 [container deployment](docs/CONTAINERS.md) and
 [integration status](docs/STREAMING-BULK-COPY-DESIGN.md).
