@@ -183,6 +183,8 @@ MAX 声明上限为 2,147,483,647 字节。编码校验使用有界缓冲区，�
 
 低层接口支持 `new IteratorBulkData(rows, columns, BulkValidation.STRICT, charset)` 和 `new IteratorBulkData(rows, columns, limit, BulkValidation.STRICT, charset)`，字符集优先级相同。
 
+`constant(value)` 与 `defaultValue(value)` 在配置时一次性转换兼容数值，关闭逐行校验也会检查。例如 `tinyint("dataType").constant(0)`、`smallint("score").defaultValue(1)`、`bigint("batch").constant(100)` 和 `bit("active").constant(1)`。仅 0 和 1 能转为布尔值。整数含小数、溢出、tinyint 超出 0–255、非有限数都会提前报错。浮点数转换保留二进制实际值，十进制小数建议写成 `new BigDecimal("0.1")`。STRICT 仍检查精度、小数位数和长度。自定义数组及计算列需自行返回目标 Java 类型。默认值只填补空值，来源列仍须匹配表头。
+
 ### 2.2 一对一业务映射
 
 当需要检查必填值、按业务规则计算字段或使用自定义日期格式时，保留 DTO 映射。此处由业务代码构造输出数组，`from` 对它不生效。
@@ -304,7 +306,7 @@ RowBindBulkCopy.into("dbo.ImportTemp").columns(
 
 按顺序取首个匹配别名，同名列按读取器策略处理。局部文本转换覆盖全局转换，再依次执行类型转换、
 字符串 trim、emptyAsNull、默认值、required 和可选的 nvarchar 截断（保留完整代理对）。
-空单元格本身已解码成 null。常量和默认值使用 JDBC 目标类型。计算列在最后按声明顺序执行，
+空单元格本身已解码成 null。计算列在最后按声明顺序执行，
 只读访问借用数组。自行输出数组时跳过投影规则，用
 `copy.map(row -> new Object[]{row.longValue(0)}).write(pool,file)` 或
 `copy.transform(MyIterator::new).write(pool,file)` 控制全部目标列。

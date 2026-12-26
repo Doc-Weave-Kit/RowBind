@@ -7,6 +7,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Timestamp;
 import java.sql.Types;
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
@@ -128,14 +130,42 @@ final class ColumnTypeChecks {
             Files.write(file,Arrays.asList("t,s,b,v,p,d",bad));
             reject("Row 2",() -> writer.validation(BulkValidation.NONE).write(new WriterChecks.Session().pool,file));
         }
-        Files.write(file,Arrays.asList("id,t","1,"));
-        for (BulkColumn invalid : Arrays.asList(tinyint("t").defaultValue((short)256),smallint("s").constant(65536))) {
-            RowBindBulkCopy direct = RowBindBulkCopy.into("dbo.Stage").columns(integer("id"),invalid);
-            reject("Row 2",() -> direct.write(new WriterChecks.Session().pool,file));
-        }
+        configuredNumbers(file);
         Files.write(file,Arrays.asList("t,s,b,v,p,d","1,1,true,x,,01/01/1752 00:00:00.000"));
         reject("datetime",() -> writer.write(new WriterChecks.Session().pool,schema.project(RowBind.raw(file)),
                 (conn,data) -> data.next()));
+    }
+
+    private static void configuredNumbers(Path file) throws Exception {
+        Files.write(file,Arrays.asList("id,x","1,"));
+        for (Object[] test : new Object[][]{
+                {tinyint("x"),0,(short)0}, {tinyint("x"),255L,(short)255},
+                {smallint("x"),-32768,Short.MIN_VALUE}, {smallint("x"),32767d,Short.MAX_VALUE},
+                {integer("x"),new BigDecimal("12.00"),12}, {bigint("x"),100,100L},
+                {bigint("x"),BigInteger.valueOf(Long.MAX_VALUE),Long.MAX_VALUE},
+                {bigint("x"),Math.nextDown(0x1p63),Long.MAX_VALUE-1023},
+                {bit("x"),0,false}, {bit("x"),BigDecimal.ONE,true}, {bit("x"),null,null},
+                {decimal("x",20,0),Long.MAX_VALUE,BigDecimal.valueOf(Long.MAX_VALUE)},
+                {decimal("x",5,2),1.25,new BigDecimal("1.25")}}) {
+            BulkColumn column = (BulkColumn)test[0];
+            for (BulkColumn rule : Arrays.asList(column.constant(test[1]),column.defaultValue(test[1]))) {
+                BulkSchema schema = new BulkSchema(Arrays.asList(integer("id"),rule));
+                try (RowCursor<Object[]> c = schema.project(RowBind.raw(file))) {
+                    check(java.util.Objects.equals(test[2],c.next()[1]));
+                }
+            }
+        }
+        for (Object[] test : new Object[][]{
+                {tinyint("x"),(short)256}, {tinyint("x"),-1}, {tinyint("x"),1.1},
+                {smallint("x"),32768}, {smallint("x"),-32769}, {integer("x"),Long.MAX_VALUE},
+                {bigint("x"),BigInteger.ONE.shiftLeft(63)}, {bigint("x"),new BigDecimal("1.0000000000000001")},
+                {bit("x"),2}, {bit("x"),-1}, {bit("x"),0.5}, {bit("x"),Double.NaN},
+                {decimal("x",5,2),Float.POSITIVE_INFINITY}, {smallint("x"),"1"}}) {
+            BulkColumn column = (BulkColumn)test[0];
+            String message = "Column x ("+java.sql.JDBCType.valueOf(column.type)+")";
+            reject(message,() -> column.constant(test[1]));
+            reject(message,() -> column.defaultValue(test[1]));
+        }
     }
 
     private static void charsets(Path file) throws Exception {

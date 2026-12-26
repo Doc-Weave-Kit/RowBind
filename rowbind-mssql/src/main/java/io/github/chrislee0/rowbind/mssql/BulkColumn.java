@@ -2,6 +2,8 @@ package io.github.chrislee0.rowbind.mssql;
 
 import io.github.chrislee0.rowbind.ProjectedColumn;
 import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.sql.JDBCType;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Base64;
@@ -91,8 +93,64 @@ public final class BulkColumn {
         return with(r -> r.format = Objects.requireNonNull(format));
     }
     public BulkColumn computed(Function<Object[],Object> fn) { return with(r -> r.compute = Objects.requireNonNull(fn)); }
-    public BulkColumn constant(Object value) { return computed(row -> value); }
-    public BulkColumn defaultValue(Object value) { return with(r -> r.fallback = value); }
+    /** Configure once, independently of the runtime validation level. */
+    public BulkColumn constant(Object value) {
+        Object typed = configuredValue(value);
+        return computed(row -> typed);
+    }
+
+    public BulkColumn defaultValue(Object value) {
+        Object typed = configuredValue(value);
+        return with(r -> r.fallback = typed);
+    }
+
+    private Object configuredValue(Object value) {
+        if (value == null) return null;
+        if (valueClass.isInstance(value)) {
+            if (type == Types.TINYINT && !isTinyint((Short)value))
+                throw configurationError("outside 0–255",null);
+            return value;
+        }
+        if (!(value instanceof Number) || (type != Types.BIT && !Number.class.isAssignableFrom(valueClass)))
+            throw configurationError("expected "+valueClass.getSimpleName(),null);
+
+        BigDecimal number;
+        if (value instanceof BigDecimal) number = (BigDecimal)value;
+        else if (value instanceof BigInteger) number = new BigDecimal((BigInteger)value);
+        else if (value instanceof Byte || value instanceof Short || value instanceof Integer || value instanceof Long)
+            number = BigDecimal.valueOf(((Number)value).longValue());
+        else if (value instanceof Float || value instanceof Double) {
+            double d = ((Number)value).doubleValue();
+            if (!Double.isFinite(d)) throw configurationError("non-finite number",null);
+            // Preserve the actual binary value, including integers above 2^53.
+            number = new BigDecimal(d);
+        } else throw configurationError("unsupported numeric type "+value.getClass().getName(),null);
+
+        try {
+            switch (type) {
+                case Types.BIT:
+                    if (number.signum()==0) return false;
+                    if (number.compareTo(BigDecimal.ONE)==0) return true;
+                    throw configurationError("expected 0 or 1",null);
+                case Types.TINYINT:
+                    if (number.signum()<0 || number.compareTo(BigDecimal.valueOf(255))>0)
+                        throw configurationError("outside 0–255",null);
+                    return number.shortValueExact();
+                case Types.SMALLINT: return number.shortValueExact();
+                case Types.INTEGER: return number.intValueExact();
+                case Types.BIGINT: return number.longValueExact();
+                case Types.DECIMAL: return number;
+                default: throw configurationError("unsupported conversion",null);
+            }
+        } catch (ArithmeticException invalid) {
+            throw configurationError("fractional value or integer overflow",invalid);
+        }
+    }
+
+    private IllegalArgumentException configurationError(String reason, Throwable cause) {
+        return new IllegalArgumentException("Column "+name+" ("+JDBCType.valueOf(type)+"): "+reason,cause);
+    }
+
     public BulkColumn trim() { return with(r -> r.trim = true); }
     public BulkColumn required() { return with(r -> r.required = true); }
     public BulkColumn emptyAsNull() { return with(r -> r.emptyAsNull = true); }

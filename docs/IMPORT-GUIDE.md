@@ -183,6 +183,8 @@ MAX declares up to 2,147,483,647 bytes. Validation uses bounded encoding buffers
 
 For low-level use, pass `new IteratorBulkData(rows, columns, BulkValidation.STRICT, charset)` or `new IteratorBulkData(rows, columns, limit, BulkValidation.STRICT, charset)`. The same precedence applies.
 
+Both `constant(value)` and `defaultValue(value)` convert compatible numbers once during configuration, even with validation disabled. Examples include `tinyint("dataType").constant(0)`, `smallint("score").defaultValue(1)`, `bigint("batch").constant(100)` and `bit("active").constant(1)`. Only 0 and 1 convert to Boolean. Fractional integers, overflow, tinyint outside 0–255 and non-finite values fail early. Use `new BigDecimal("0.1")` for decimal fractions because floating-point conversion preserves the exact binary value. STRICT still checks precision, scale and lengths. Custom array and computed outputs must already use the target Java types. A default fills null cells and still needs a matching source header.
+
 ### 2.2 One-to-one business mapping
 
 Use a DTO for business rules, required values or custom date formats. Your mapper supplies the array. The `from` option applies only to direct file imports.
@@ -304,8 +306,7 @@ RowBindBulkCopy.into("dbo.ImportTemp").columns(
 
 First matching alias wins. Duplicates follow reader policy. Local text conversion
 overrides global, then typed decoding, string trim, emptyAsNull, typed default,
-required and optional UTF-16-safe nvarchar truncation run in order. Supply JDBC
-values for defaults and constants. Blank source cells already decode as null.
+required and optional UTF-16-safe nvarchar truncation run in order. Blank source cells already decode as null.
 Computed columns run last in declaration order with a borrowed read-only array.
 Explicit arrays bypass these rules. Use `copy.map(row -> new Object[]{row.longValue(0)}).write(pool,file)`
 or `copy.transform(MyIterator::new).write(pool,file)` to control all output columns.
