@@ -2,6 +2,7 @@ package io.github.chrislee0.rowbind.mssql;
 
 import com.microsoft.sqlserver.jdbc.ISQLServerBulkData;
 import com.microsoft.sqlserver.jdbc.SQLServerBulkCopy;
+import java.nio.charset.Charset;
 import java.sql.SQLException;
 import java.util.Iterator;
 import java.util.List;
@@ -39,6 +40,16 @@ public final class IteratorBulkData implements ISQLServerBulkData {
     public IteratorBulkData(Iterator<Object[]> rows, List<BulkColumn> columns, long maxOutputRows,
                             BulkValidation validation) {
         this(rows,new BulkSchema(columns),maxOutputRows,validation);
+    }
+
+    public IteratorBulkData(Iterator<Object[]> rows, List<BulkColumn> columns, BulkValidation validation,
+                            Charset varcharCharset) {
+        this(rows,columns,Long.MAX_VALUE,validation,varcharCharset);
+    }
+
+    public IteratorBulkData(Iterator<Object[]> rows, List<BulkColumn> columns, long maxOutputRows,
+                            BulkValidation validation, Charset varcharCharset) {
+        this(rows,new BulkSchema(columns,varcharCharset),maxOutputRows,validation);
     }
 
     IteratorBulkData(Iterator<Object[]> rows, BulkSchema schema, long maxOutputRows, BulkValidation validation) {

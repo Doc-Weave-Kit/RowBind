@@ -57,6 +57,7 @@ final class SqlServerChecks {
         try (Connection c = DriverManager.getConnection(url)) {
             roundTrip(c);
             direct(c);
+            extendedTypes(c);
         }
         for (int workers : new int[]{1,2,4}) {
             ExecutorService pool = Executors.newFixedThreadPool(workers);
@@ -111,6 +112,31 @@ final class SqlServerChecks {
             }
             c.rollback();
         } finally { Files.deleteIfExists(file); }
+    }
+
+    private static void extendedTypes(Connection c) throws SQLException {
+        try (Statement s = c.createStatement()) {
+            s.execute("CREATE TABLE #rb_types (id int, severity tinyint, score smallint, active bit, "
+                    + "details varchar(max), payload varbinary(max), created datetime)");
+            String text = new String(new char[20001]).replace((char)0,'a');
+            byte[] bytes = new byte[16001];
+            Arrays.fill(bytes,(byte)0xA5);
+            List<Object[]> rows = Arrays.asList(new Object[]{1,(short)255,Short.MIN_VALUE,true,text,bytes,
+                    Timestamp.valueOf("2026-01-01 12:34:56.002")},new Object[]{2,null,null,null,null,null,null});
+            List<BulkColumn> columns = Arrays.asList(integer("id"),tinyint("severity"),smallint("score"),
+                    bit("active"),varcharMax("details"),varbinaryMax("payload"),datetime("created"));
+            write(c,"#rb_types",new IteratorBulkData(rows.iterator(),columns,BulkValidation.STRICT),1);
+            try (ResultSet r = s.executeQuery("SELECT severity,score,active,details,payload,created "
+                    + "FROM #rb_types ORDER BY id")) {
+                if (!r.next() || r.getShort(1)!=255 || r.getShort(2)!=Short.MIN_VALUE || !r.getBoolean(3)
+                        || !text.equals(r.getString(4)) || !Arrays.equals(bytes,r.getBytes(5))
+                        || !Timestamp.valueOf("2026-01-01 12:34:56.003").equals(r.getTimestamp(6)))
+                    throw new AssertionError("Extended SQL types or datetime rounding");
+                if (!r.next()) throw new AssertionError("Missing null row");
+                for (int i=1;i<=6;i++) if (r.getObject(i)!=null) throw new AssertionError("Expected null at "+i);
+                if (r.next()) throw new AssertionError("Unexpected row");
+            }
+        } finally { c.rollback(); }
     }
 
     private static void roundTrip(Connection c) throws SQLException {

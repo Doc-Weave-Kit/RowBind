@@ -8,6 +8,7 @@ import io.github.chrislee0.rowbind.RowView;
 
 import javax.sql.DataSource;
 import java.io.IOException;
+import java.nio.charset.Charset;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -150,6 +151,12 @@ public final class RowBindBulkCopy {
         this.keepNulls = keepNulls;
         this.commitEvery = commitEvery;
         this.validation = Objects.requireNonNull(validation,"validation");
+    }
+
+    /** Default STRICT validation encoding for varchar and varchar(max). Column overrides win. */
+    public RowBindBulkCopy varcharCharset(Charset charset) {
+        return new RowBindBulkCopy(table,schema.varcharCharset(charset),batchSize,timeout,tableLock,keepNulls,
+                commitEvery,validation,capacity,config);
     }
 
     /** Defaults to BASIC. Select STRICT for value checks or NONE for trusted producers. */

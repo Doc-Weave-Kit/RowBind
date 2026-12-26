@@ -22,6 +22,10 @@ import io.github.chrislee0.rowbind.RowBind;
 /** Immutable metadata. Use the destination column name for ordinal-to-name mappings. */
 public final class BulkColumn {
     private static final int[] NANO_UNITS = {1000000000,100000000,10000000,1000000,100000,10000,1000,100};
+    private static final LocalDateTime DATETIME_MIN = LocalDateTime.of(1753,1,1,0,0);
+    // Half a 1/300-second tick before midnight. The next nanosecond rounds into year 10000.
+    private static final LocalDateTime DATETIME_LAST_INPUT = LocalDateTime.of(9999,12,31,23,59,59,998333333);
+    private final boolean legacyDatetime;
     final String name;
     final int type, precision, scale;
     private final Class<?> valueClass;
@@ -50,12 +54,13 @@ public final class BulkColumn {
     }
 
     private BulkColumn(String name, int type, int precision, int scale, Class<?> valueClass, Charset charset) {
-        this(name,type,precision,scale,valueClass,charset,new Rule(name));
+        this(name,type,precision,scale,valueClass,charset,new Rule(name),false);
     }
 
     private BulkColumn(String name, int type, int precision, int scale, Class<?> valueClass, Charset charset,
-                       Rule rule) {
+                       Rule rule, boolean legacyDatetime) {
         if (name == null || name.trim().isEmpty()) throw new IllegalArgumentException("Missing column name");
+        this.legacyDatetime = legacyDatetime;
         this.rule = rule;
         this.name = name;
         this.type = type;
@@ -68,7 +73,7 @@ public final class BulkColumn {
     private BulkColumn with(Consumer<Rule> change) {
         Rule copy = new Rule(rule);
         change.accept(copy);
-        return new BulkColumn(name,type,precision,scale,valueClass,charset,copy);
+        return new BulkColumn(name,type,precision,scale,valueClass,charset,copy,legacyDatetime);
     }
 
     public BulkColumn from(String... headers) {
@@ -103,6 +108,12 @@ public final class BulkColumn {
             value = text.isEmpty() && rule.emptyAsNull ? null : text;
         }
         if (value == null) value = rule.fallback;
+        // Defaults and computed values bypass the core's exact Short conversion.
+        if (value != null && (type == Types.TINYINT || type == Types.SMALLINT)) {
+            if (!(value instanceof Short)) throw new IllegalArgumentException("Expected Short for "+name);
+            if (type == Types.TINYINT && !isTinyint((Short)value))
+                throw new IllegalArgumentException("Expected tinyint (0–255) for "+name);
+        }
         if (rule.required && value == null) throw new IllegalArgumentException("Missing "+name);
         if (value != null && rule.truncate && ((String)value).length() > precision) {
             String text = (String)value;
@@ -113,7 +124,8 @@ public final class BulkColumn {
     }
 
     ProjectedColumn projection() {
-        boolean normalize = rule.trim || rule.required || rule.fallback != null || rule.truncate || rule.emptyAsNull;
+        boolean normalize = rule.trim || rule.required || rule.fallback != null || rule.truncate || rule.emptyAsNull
+                || type == Types.TINYINT || (type == Types.SMALLINT && rule.compute != null);
         return baseProjection().configure(rule.aliases,rule.converter,rule.format,rule.compute,
                 normalize ? this::normalize : null);
     }
@@ -130,6 +142,17 @@ public final class BulkColumn {
             default:
                 return new ProjectedColumn(header,valueClass);
         }
+    }
+
+    private static boolean isTinyint(short value) { return value >= 0 && value <= 255; }
+
+    /** SQL Server tinyint is unsigned. Supply a Short in custom arrays. */
+    public static BulkColumn tinyint(String name) {
+        return new BulkColumn(name,Types.TINYINT,3,0,Short.class,null);
+    }
+
+    public static BulkColumn smallint(String name) {
+        return new BulkColumn(name,Types.SMALLINT,5,0,Short.class,null);
     }
 
     public static BulkColumn integer(String name) {
@@ -154,6 +177,12 @@ public final class BulkColumn {
         return new BulkColumn(name,Types.DATE,10,0,Date.class,null);
     }
 
+    /** Legacy SQL Server datetime. Leave rounding to the driver/server. */
+    public static BulkColumn datetime(String name) {
+        // Allow the full Timestamp.toString() in the driver's temporal text mode.
+        return new BulkColumn(name,Types.TIMESTAMP,29,3,Timestamp.class,null,new Rule(name),true);
+    }
+
     public static BulkColumn datetime2(String name, int scale) {
         if (scale < 0 || scale > 7) throw new IllegalArgumentException("Invalid datetime2 scale");
         // Timestamp.toString includes ".0" even at scale zero in the driver's text mode.
@@ -169,10 +198,27 @@ public final class BulkColumn {
         return new BulkColumn(name,Types.NVARCHAR,Integer.MAX_VALUE / 2,0,String.class,null);
     }
 
+    /** Inherit the writer's validation charset (UTF-8 by default). */
+    public static BulkColumn varchar(String name, int bytes) {
+        return varcharColumn(name,bytes,null);
+    }
+
     /** Supply the encoding of the target collation. Prefer nvarchar for arbitrary Unicode. */
     public static BulkColumn varchar(String name, int bytes, Charset encoding) {
+        return varcharColumn(name,bytes,Objects.requireNonNull(encoding,"charset"));
+    }
+
+    private static BulkColumn varcharColumn(String name, int bytes, Charset encoding) {
         if (bytes < 1 || bytes > 8000) throw new IllegalArgumentException("Invalid varchar length");
-        return new BulkColumn(name,Types.VARCHAR,bytes,0,String.class,Objects.requireNonNull(encoding));
+        return new BulkColumn(name,Types.VARCHAR,bytes,0,String.class,encoding);
+    }
+
+    public static BulkColumn varcharMax(String name) {
+        return new BulkColumn(name,Types.VARCHAR,Integer.MAX_VALUE,0,String.class,null);
+    }
+
+    public static BulkColumn varcharMax(String name, Charset encoding) {
+        return new BulkColumn(name,Types.VARCHAR,Integer.MAX_VALUE,0,String.class,Objects.requireNonNull(encoding,"charset"));
     }
 
     public static BulkColumn varbinary(String name, int bytes) {
@@ -180,26 +226,51 @@ public final class BulkColumn {
         return new BulkColumn(name,Types.VARBINARY,bytes,0,byte[].class,null);
     }
 
+    public static BulkColumn varbinaryMax(String name) {
+        return new BulkColumn(name,Types.VARBINARY,Integer.MAX_VALUE,0,byte[].class,null);
+    }
+
     static final class TextBuffer {
         private final CharsetEncoder encoder;
+        private final int limit;
         private final CharBuffer chars;
         private final ByteBuffer bytes;
 
-        TextBuffer(BulkColumn column) {
-            encoder = column.charset.newEncoder();
-            chars = CharBuffer.allocate(column.precision);
-            bytes = ByteBuffer.allocate(column.precision);
+        TextBuffer(Charset charset, int limit) {
+            encoder = charset.newEncoder();
+            this.limit = limit;
+            int capacity = Math.min(limit,8192);
+            chars = CharBuffer.allocate(capacity);
+            bytes = ByteBuffer.allocate(Math.max(32,capacity));
         }
 
         boolean fits(String text) throws CharacterCodingException {
-            if (text.length() > chars.capacity()) return false;
-            chars.clear();
-            chars.put(text).flip();
-            bytes.clear();
-            CoderResult result = encoder.reset().encode(chars,bytes,true);
-            if (result.isUnderflow()) result = encoder.flush(bytes);
-            if (result.isError()) result.throwException();
-            return !result.isOverflow();
+            // Reuse the fast array-backed buffer for short values. Wrap large strings
+            // without copying so a surrogate pair can straddle output chunks.
+            CharBuffer input;
+            if (text.length() <= chars.capacity()) {
+                chars.clear();
+                chars.put(text).flip();
+                input = chars;
+            } else {
+                input = CharBuffer.wrap(text);
+            }
+            encoder.reset();
+            long total = 0;
+            boolean flushing = false;
+            while (true) {
+                bytes.clear();
+                CoderResult result = flushing ? encoder.flush(bytes) : encoder.encode(input,bytes,true);
+                if (result.isError()) result.throwException();
+                total += bytes.position();
+                if (total > limit) return false;
+                if (result.isUnderflow()) {
+                    if (flushing) return true;
+                    flushing = true;
+                } else if (bytes.position() == 0) {
+                    throw new CharacterCodingException();
+                }
+            }
         }
     }
 
@@ -207,6 +278,9 @@ public final class BulkColumn {
         if (!valueClass.isInstance(value))
             throw invalid(row,"expected " + valueClass.getSimpleName());
         switch (type) {
+            case Types.TINYINT:
+                if (!isTinyint((Short)value)) throw invalid(row,"tinyint outside 0–255");
+                break;
             case Types.NVARCHAR:
                 if (((String)value).length() > precision) throw invalid(row,"too many UTF-16 units");
                 break;
@@ -228,7 +302,11 @@ public final class BulkColumn {
                     throw invalid(row,"decimal precision or scale exceeded");
                 break;
             case Types.TIMESTAMP:
-                if (((Timestamp)value).getNanos() % NANO_UNITS[scale] != 0)
+                if (legacyDatetime) {
+                    LocalDateTime time = ((Timestamp)value).toLocalDateTime();
+                    if (time.isBefore(DATETIME_MIN) || time.isAfter(DATETIME_LAST_INPUT))
+                        throw invalid(row,"datetime outside SQL Server range");
+                } else if (((Timestamp)value).getNanos() % NANO_UNITS[scale] != 0)
                     throw invalid(row,"datetime2 scale exceeded");
                 break;
             default:

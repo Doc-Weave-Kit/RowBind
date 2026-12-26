@@ -61,6 +61,7 @@ public final class AdapterChecks {
         expect(IllegalStateException.class,broken::getRowData);
         validationLevels();
         cachedMetadata();
+        ColumnTypeChecks.run();
         SqlServerChecks.offlineWindows();
         WriterChecks.run();
         System.out.println(checks + " adapter checks passed");
