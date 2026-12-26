@@ -5,8 +5,8 @@
 | 业务目标 | 应用只需声明 | 主要调用 | 谁决定提交 |
 | --- | --- | --- | --- |
 | 普通读取，交给 MyBatis、JPA、JDBC 或自有服务保存 | `rowbind` | `reader.saveBatches(5000, mapper::insertBatch)` | 业务代码 |
-| 流式写 SQL Server，使用独立本地事务 | `rowbind-mssql` | `copy.write(pool, reader, mapper)` | RowBind 默认整文件提交一次 |
-| 流式写 SQL Server，加入现有事务 | `rowbind-mssql` | `copy.write(conn, reader, mapper)` | 连接持有者或事务管理器 |
+| 流式写 SQL Server，使用独立本地事务 | `rowbind-mssql` | `copy.write(pool, file)` | RowBind 默认整文件提交一次 |
+| 流式写 SQL Server，加入现有事务 | `rowbind-mssql` | `copy.write(conn, file)` | 连接持有者或事务管理器 |
 
 两条路径共用 CSV、XLSX、XLSB 解析器、字段转换及取消检查。下面使用同一个 UTF-8 文件和 Java 8 DTO。换成 Excel 文件时，可在 `read(file)` 之后选择 `.sheet("Import")`。每个线程使用独立 reader。
 
@@ -94,6 +94,57 @@ CREATE TABLE dbo.ImportTemp (
 );
 ```
 
+### 2.1 直接导入文件
+
+如果每条源记录写入一行，只需要列名匹配和类型转换，使用 `DirectImport.java` 即可。它不依赖前面的 DTO 或 Mapper。运行 `DirectImport.run(file, dataSource)`。若需指定工作表、表头行、字符集、取消检查或全局文本转换，传入配置过的 `RowBind.raw(file)`。也可将 DataSource 换成调用方持有的 Connection。
+
+```java
+import io.github.chrislee0.rowbind.RowBind;
+import io.github.chrislee0.rowbind.mssql.BulkValidation;
+import io.github.chrislee0.rowbind.mssql.RowBindBulkCopy;
+import static io.github.chrislee0.rowbind.mssql.BulkColumn.*;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.sql.SQLException;
+import javax.sql.DataSource;
+
+public final class DirectImport {
+    static final RowBindBulkCopy COPY = RowBindBulkCopy.into("dbo.ImportTemp")
+            .columns(
+                    bigint("recordId").from("Record ID"),
+                    nvarchar("owner", 100).from("Owner"),
+                    datetime2("dueDate", 3).from("Due Date"))
+            .validation(BulkValidation.BASIC);
+
+    public static long run(Path file, DataSource pool) throws IOException, SQLException {
+        return COPY.write(pool, file);
+    }
+
+    public static long workbook(Path file, DataSource pool, Runnable cancel)
+            throws IOException, SQLException {
+        return COPY.validation(BulkValidation.STRICT).write(pool,
+                RowBind.raw(file).sheet("Import").headerRow(3).cancellationCheck(cancel));
+    }
+}
+```
+
+- `from` 指定必需的源表头。省略时通过目标列名匹配。默认忽略大小写，缺列或重名冲突直接报错。列声明和选项均不可变，请保留链式调用的返回值。
+- 表头解析一次，数据行只转换命中的列。每个游标复用一个输出数组，无需创建 DTO、反射赋值或累积列表。空单元格写入 null。字符串默认保留空白，`varbinary` 按标准 Base64 解码。
+- `date` 和 `datetime2` 自动输出 JDBC Date 和 Timestamp。常用 ISO 日期及带秒、可选小数秒的时间戳走快速转换，仍检查日期、时间范围。Excel 序列号使用工作簿日期系统。驱动可接受的精度还取决于目标列。
+- 三种级别都检查列声明，直接导入始终解析必需的表头并执行类型转换。`NONE` 也无法把非法数字变成有效的 bigint。默认转换失败即终止。业务侧若主动配置跳过错误行，发布前应核对 `reader.report()`。
+
+| 输出校验 | 在 `next()` 处理的内容 |
+| --- | --- |
+| `NONE` | 信任输出数组，不校验其结构和值。只适用于已验证的生产者。 |
+| **`BASIC`（默认）** | 检查数组非空且长度等于列数。允许单元格为 null，不遍历检查值。 |
+| `STRICT` | 额外检查非空值的 Java 类型、字符串或二进制长度、编码、数值及时间精度。 |
+
+**迁移提醒**　旧版本逐列检查的行为需显式选择 `.validation(BulkValidation.STRICT)`。低层接口可使用 `new IteratorBulkData(rows, columns, BulkValidation.STRICT)`。即使严格校验也不会查询数据库的实际约束。较宽松的级别下，驱动或数据库可能转换或舍入某些值，不保证抛出异常。
+
+### 2.2 一对一业务映射
+
+当需要检查必填值、按业务规则计算字段或使用自定义日期格式时，保留 DTO 映射。此处由业务代码构造输出数组，`from` 对它不生效。
+
 将下列代码保存为 `BulkImport.java`，与前面的 `BatchImport.java` 一起编译。调用 `BulkImport.run(file, pool)` 可直接导入。表名和列名由可信配置提供。
 
 ```java
@@ -125,12 +176,12 @@ public final class BulkImport {
     }
 
     public static long inTransaction(Path file, Connection conn) throws IOException, SQLException {
-        return COPY.write(conn, BatchImport.read(file), BulkImport::values);
+        return COPY.write(conn, BatchImport.read(file).cursor().map(BulkImport::values));
     }
 }
 ```
 
-**映射。** `columns` 顺序对应 `Object[]` 下标，驱动按从 1 开始的序号映射到目标列名，目标表物理顺序可以不同。每条输出创建独立数组。`bigint` 需要 Long，`nvarchar(100)` 按 UTF-16 单元检查，`datetime2(3)` 需要毫秒精度的 Timestamp。示例显式转换 LocalDateTime，更细精度会被拒绝。空值传 null。适配器只按声明检查，实际列定义、排序规则、非空约束仍需在目标库验证。
+**映射。** `columns` 顺序对应 `Object[]` 下标，驱动按从 1 开始的序号映射到目标列名，目标表物理顺序可以不同。每条输出创建独立数组。`bigint` 需要 Long，`nvarchar(100)` 按 UTF-16 单元检查，`datetime2(3)` 需要毫秒精度的 Timestamp。示例显式转换 LocalDateTime，STRICT 会拒绝更细的时间精度。空值传 null。适配器只按声明检查，实际列定义、排序规则、非空约束仍需在目标库验证。
 
 **事务。** `COPY` 配置不可变，修改选项会返回新对象。可复用同一配置，每次写入独立持有游标和驱动对象。
 
@@ -144,7 +195,7 @@ public final class BulkImport {
 
 **批次和内存。** 示例显式列出了默认选项。`batchSize(262144)` 只设置驱动批次，RowBind 不会攒出 262,144 条 Java 对象。`commitEvery` 控制事务，`reader.limit(n)` 约束拆分前接收的源行。CCI 可先用默认值测试，再结合实际分区、尾批、行组状态和日志容量调整。不要用 Java 端吞吐推断数据库写入速度。
 
-### 一行转多行
+### 2.3 一行转多行
 
 一对一使用上面的映射函数，也可使用 `reader.cursor().map(BulkImport::values)`。过滤、拆行或跨行计算用 `transform`。以下片段使用[示例迭代器](../src/test/java/io/github/chrislee0/rowbind/RecordSplitIterator.java)，需将它加入应用或替换为自己的实现。示例类位于测试源码，目标表另设为 `dbo.ImportItems`。
 
@@ -161,15 +212,15 @@ long written = items.write(pool, RowBind.read(file, RecordSplitIterator.SourceRe
 
 | 方法 | 处理 |
 | --- | --- |
-| `next()` | 每次成功推进读取一条输出，检查列数、类型、长度和精度一次，保存当前数组。 |
+| `next()` | 每次推进一条输出，执行所选级别的校验，保存当前数组。 |
 | `getRowData()` | O(1) 返回当前数组引用，重复调用不复制、不转换、不重新校验。推进前、失败后或 EOF 时调用报错。 |
 | `getColumnOrdinals()` 和列元数据方法 | 同一写入配置共享只读序号集合和列定义。按序号直接查数组，列映射按每个 Bulk Copy 实例注册。 |
-| `varchar` 校验 | 每个输出窗口按列复用编码器和字符、字节缓冲区。可变状态不跨线程共享。`nvarchar` 直接检查长度。 |
+| `varchar` 校验 | 仅 STRICT 在每个输出窗口按列复用编码器和字符、字节缓冲区。可变状态不跨线程共享。`nvarchar` 直接检查长度。 |
 
 [离线基准](../benchmarks/README.md)记录了 UTF-8 varchar 每行分配量从 276.8 B 降至 40 B，nvarchar 仍为 40 B。实际调用次数随驱动版本而异。需要定制驱动选项时可直接用 [IteratorBulkData](../rowbind-mssql/README.md)，此时由应用关闭游标。
 
 ### 失败、取消和验收
 
-在 reader 上用 `cancellationCheck(Runnable)` 抛出取消异常。游标迭代期的文件错误会包装为 UncheckedIOException。阻塞的 JDBC 操作需依赖驱动超时或支持的取消机制。`reader.report()` 统计源行，不能证明提交成功。并发导入时每个工作线程使用独立连接，全部任务结束并核对结果后再发布。
+一对一 map 复用源行取消检查，transform 每次输出前另行检查。长时间运行的自定义计算需要自行检查取消。在 reader 上用 `cancellationCheck(Runnable)` 抛出取消异常。游标迭代期的文件错误会包装为 UncheckedIOException。阻塞的 JDBC 操作需依赖驱动超时或支持的取消机制。`reader.report()` 统计源行，不能证明提交成功。并发导入时每个工作线程使用独立连接，全部任务结束并核对结果后再发布。
 
 已做 Java 8 离线检查。**真实 SQL Server、CCI 行组、数据库回滚及 Liberty 连接池尚未验证。** 请按[集成测试说明](../rowbind-mssql/README.md#verification)在隔离测试库设置 `ROWBIND_SQLSERVER_TEST_URL`，再执行适配器测试。

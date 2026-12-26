@@ -5,8 +5,8 @@
 | Use case | Declare only | Main call | Transaction owner |
 | --- | --- | --- | --- |
 | Read and save with MyBatis, JPA, JDBC or a service | `rowbind` | `reader.saveBatches(5000, mapper::insertBatch)` | Application |
-| Stream to SQL Server with a dedicated local connection | `rowbind-mssql` | `copy.write(pool, reader, mapper)` | RowBind, one commit per file by default |
-| Stream to SQL Server in an existing transaction | `rowbind-mssql` | `copy.write(conn, reader, mapper)` | Connection owner or transaction manager |
+| Stream to SQL Server with a dedicated local connection | `rowbind-mssql` | `copy.write(pool, file)` | RowBind, one commit per file by default |
+| Stream to SQL Server in an existing transaction | `rowbind-mssql` | `copy.write(conn, file)` | Connection owner or transaction manager |
 
 Both paths share CSV, XLSX and XLSB parsers, field conversion and cancellation checks. Use the same Java 8 DTO and UTF-8 sample for both examples. For workbooks, optionally add `.sheet("Import")` after `read(file)`. Use one reader per thread.
 
@@ -94,6 +94,57 @@ CREATE TABLE dbo.ImportTemp (
 );
 ```
 
+### 2.1 Direct file import
+
+Use `DirectImport.java` when each input produces one output with header matching and type conversion. It is independent of the earlier DTO and Mapper. Call `DirectImport.run(file, dataSource)`. Pass a configured `RowBind.raw(file)` for sheet, header row, charset, cancellation or global text conversion. A caller-owned Connection can replace DataSource.
+
+```java
+import io.github.chrislee0.rowbind.RowBind;
+import io.github.chrislee0.rowbind.mssql.BulkValidation;
+import io.github.chrislee0.rowbind.mssql.RowBindBulkCopy;
+import static io.github.chrislee0.rowbind.mssql.BulkColumn.*;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.sql.SQLException;
+import javax.sql.DataSource;
+
+public final class DirectImport {
+    static final RowBindBulkCopy COPY = RowBindBulkCopy.into("dbo.ImportTemp")
+            .columns(
+                    bigint("recordId").from("Record ID"),
+                    nvarchar("owner", 100).from("Owner"),
+                    datetime2("dueDate", 3).from("Due Date"))
+            .validation(BulkValidation.BASIC);
+
+    public static long run(Path file, DataSource pool) throws IOException, SQLException {
+        return COPY.write(pool, file);
+    }
+
+    public static long workbook(Path file, DataSource pool, Runnable cancel)
+            throws IOException, SQLException {
+        return COPY.validation(BulkValidation.STRICT).write(pool,
+                RowBind.raw(file).sheet("Import").headerRow(3).cancellationCheck(cancel));
+    }
+}
+```
+
+- `from` specifies a required input header. Omit it to use the destination name. Matching ignores case by default. Missing or ambiguous headers fail. Keep the return values of immutable column and writer settings.
+- The reader resolves the header once and decodes projected values. It reuses one array per cursor without constructing DTOs, assigning fields reflectively or accumulating lists. Empty cells yield null. Text retains whitespace by default. Direct `varbinary` input uses standard Base64.
+- `date` and `datetime2` yield JDBC Date and Timestamp. Common ISO dates and timestamps with seconds and optional fractions take a faster conversion path with calendar and time checks. Excel serials use the workbook epoch. Verify actual precision against the target column.
+- All levels validate declarations. Direct imports always resolve required headers and decode types. An invalid bigint still fails with `NONE`. Conversion errors abort by default. If explicitly skipping errors, reconcile `reader.report()` before publishing.
+
+| Output validation | Work in `next()` |
+| --- | --- |
+| `NONE` | Trust the producer. Skip structure and value checks. |
+| **`BASIC` (default)** | Require a non-null array of the declared width. Allow null cells and skip per-value checks. |
+| `STRICT` | Also check non-null Java types, text and binary lengths, encoding, decimal precision and temporal scale. |
+
+**Migration**. Select `.validation(BulkValidation.STRICT)` to keep the earlier per-value checks. The low-level equivalent is `new IteratorBulkData(rows, columns, BulkValidation.STRICT)`. Even strict mode cannot verify actual server constraints. In looser modes, some values may be coerced or rounded without an exception.
+
+### 2.2 One-to-one business mapping
+
+Use a DTO for business rules, required values or custom date formats. Your mapper supplies the array. The `from` option applies only to direct file imports.
+
 Compile `BulkImport.java` alongside `BatchImport.java` above. Call `BulkImport.run(file, pool)`. Use trusted table and column names.
 
 ```java
@@ -125,12 +176,12 @@ public final class BulkImport {
     }
 
     public static long inTransaction(Path file, Connection conn) throws IOException, SQLException {
-        return COPY.write(conn, BatchImport.read(file), BulkImport::values);
+        return COPY.write(conn, BatchImport.read(file).cursor().map(BulkImport::values));
     }
 }
 ```
 
-**Mapping.** Match `Object[]` positions to `columns` in order. One-based ordinals map to destination names regardless of physical table order. Supply a fresh array for each output. Use Long for bigint, up to 100 UTF-16 units for nvarchar(100) and a millisecond-aligned Timestamp for datetime2(3). The example converts LocalDateTime explicitly. Excess precision fails validation. Use null for SQL NULL. Check the actual schema, collation and nullability on the server.
+**Mapping.** Match `Object[]` positions to `columns` in order. One-based ordinals map to destination names regardless of physical table order. Supply a fresh array for each output. Use Long for bigint, up to 100 UTF-16 units for nvarchar(100) and a millisecond-aligned Timestamp for datetime2(3). The example converts LocalDateTime explicitly. STRICT rejects excess precision. Use null for SQL NULL. Check the actual schema, collation and nullability on the server.
 
 **Transactions.** The configuration is immutable. Chain or retain the result of each option. Reuse the configuration across imports with independent cursors and driver instances.
 
@@ -144,7 +195,7 @@ public final class BulkImport {
 
 **Batching and memory.** The example spells out the defaults. `batchSize(262144)` controls driver batches without accumulating 262,144 objects in RowBind. `commitEvery` sets transaction boundaries and `reader.limit(n)` counts accepted source rows before splitting. For CCI, tune against actual partitioning, tail batches, rowgroup states and log usage. Measure database performance separately.
 
-### One source row to many outputs
+### 2.3 One source row to many outputs
 
 Use a mapping function or `reader.cursor().map(BulkImport::values)` for one-to-one conversion. For filtering, expansion and stateful calculations, use `transform`. Copy or replace the [sample iterator](../src/test/java/io/github/chrislee0/rowbind/RecordSplitIterator.java) from test sources. This fragment targets a separate table named `dbo.ImportItems`.
 
@@ -161,15 +212,15 @@ One factory call creates a single iterator per scan. The example computes shared
 
 | Method | Work |
 | --- | --- |
-| `next()` | Advance one output, check width, types, lengths and precision once, retain the current array. |
+| `next()` | Advance one output, apply the selected checks and retain the array. |
 | `getRowData()` | O(1) access to that array. Repeated calls skip copying, conversion and validation. Fails before the first advance, after failure and at EOF. |
 | `getColumnOrdinals()` and metadata | Share immutable ordinals and column definitions across writes of one configuration. Index directly by ordinal. Register mappings per Bulk Copy instance. |
-| `varchar` validation | Reuse a per-column encoder and character and byte buffers within each output window. Mutable state stays local. `nvarchar` uses string length. |
+| `varchar` validation | Only STRICT uses a per-column encoder and character and byte buffers within each output window. Mutable state stays local. `nvarchar` uses string length. |
 
 [Offline measurements](../benchmarks/README.md) show a drop from 276.8 to 40 allocated bytes per row for UTF-8 varchar. Nvarchar stayed at 40. Actual call counts vary by driver. For custom driver options, use [IteratorBulkData](../rowbind-mssql/README.md) directly and close the cursor yourself.
 
 ### Failures, cancellation and acceptance
 
-Throw from `cancellationCheck(Runnable)` on the reader to cancel. File I/O errors during iteration surface as UncheckedIOException. Blocked JDBC calls need driver timeouts or supported cancellation. `reader.report()` measures source rows. Verify commits separately. With parallel imports, use independent connections and publish only after all workers stop and results reconcile.
+One-to-one maps share source checks. Transforms check before each output. Long-running custom code should check independently. Throw from `cancellationCheck(Runnable)` on the reader to cancel. File I/O errors during iteration surface as UncheckedIOException. Blocked JDBC calls need driver timeouts or supported cancellation. `reader.report()` measures source rows. Verify commits separately. With parallel imports, use independent connections and publish only after all workers stop and results reconcile.
 
 Java 8 offline checks have run. **Live SQL Server, CCI rowgroups, database rollback and Liberty pooling remain unverified.** Set `ROWBIND_SQLSERVER_TEST_URL` for a disposable database and follow the [integration instructions](../rowbind-mssql/README.md#verification).
