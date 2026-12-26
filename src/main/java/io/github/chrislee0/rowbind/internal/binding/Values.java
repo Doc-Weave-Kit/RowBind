@@ -6,6 +6,9 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.Date;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoField;
 import java.time.temporal.TemporalAccessor;
@@ -18,6 +21,14 @@ public final class Values {
     private Values() {}
 
     public static Decoder decoder(Class<?> type, DateTimeFormatter format) {
+        return decoder(type,format,ZoneOffset.UTC);
+    }
+
+    public static Decoder decoder(Class<?> type, DateTimeFormatter format, ZoneId zone) {
+        if (type == Date.class) {
+            Decoder local = decoder(LocalDateTime.class,format);
+            return (v,x,d) -> Date.from(((LocalDateTime)local.decode(v,x,d)).atZone(zone).toInstant());
+        }
         if (format != null) return formatted(type, format);
         if (type == String.class || type == Object.class) return (v, x, d) -> v;
         if (type == int.class || type == Integer.class) return (v, x, d) -> integer(v);
@@ -80,7 +91,8 @@ public final class Values {
     }
 
     private static boolean serial(String s) {
-        return s.indexOf('-') < 0 && s.indexOf(':') < 0;
+        return s.indexOf(':') < 0 && (s.indexOf('-',1) < 0 ||
+                (s.indexOf('E') >= 0 || s.indexOf('e') >= 0));
     }
 
     // Common fixed-width ISO forms. Keep JDK parsing for all other shapes.

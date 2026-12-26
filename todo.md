@@ -1,9 +1,5 @@
 # Remaining work
 
-## P1 — Date type compatibility
-
-- [ ] Support `java.util.Date` as a mapped DTO field and typed projection for CSV, XLSX and XLSB. Reuse existing date parsing, custom formats, converters and Excel epoch handling. Define configurable time-zone semantics for timezone-less input, document the default and daylight-saving behavior, preserve millisecond precision, and avoid sharing mutable Date instances. Add regression tests and update API documentation.
-
 ## P1 — Performance (unified representation first, Excel before CSV)
 
 ### Typed binding on the shared RowBuffer

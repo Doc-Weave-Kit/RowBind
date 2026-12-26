@@ -94,3 +94,7 @@ try (RowCursor<Object[]> rows = RowBind.read(path, RecordSplitIterator.SourceRec
 ## XLSB 整数与临时存储统计
 
 RK/REAL 字面量在 ±(2^53−1) 内为整数时，如果同一来源列的全部目标都是 byte、short、int、long 或对应包装类且未配置文本转换器或显式日期格式，则直接绑定；溢出仍走原有转换及错误策略。原始行、混合类型、小数、日期和公式保持文本路径。`ReadReport.tempBytes` 表示共享字符串临时存储的逻辑峰值字节（含尚未刷盘的缓冲区），并非文件系统实际占用。
+
+## java.util.Date
+
+DTO 和类型投影支持 `java.util.Date`。无时区的输入默认按 UTC 解释，可通过 `reader.timeZone(ZoneId.of("Asia/Shanghai"))` 修改。每次生成独立对象，保留毫秒，亚毫秒部分按 Instant 的毫秒值处理。按 Java 的 atZone 规则，夏令时跳时缺口向前平移，重复时刻选较早的偏移量。LocalDateTime 等本地类型不受此选项影响。自定义格式、文本转换及 Excel 日期系统沿用现有规则。

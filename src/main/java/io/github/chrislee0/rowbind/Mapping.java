@@ -4,6 +4,8 @@ import io.github.chrislee0.rowbind.internal.binding.Values;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -71,6 +73,9 @@ final class Mapping<T> {
     private Plan<T> lastPlan;
     private boolean caseSensitive;
     private boolean ignoreWhitespace;
+    private ZoneId zone = ZoneOffset.UTC;
+    void timeZone(ZoneId zone) { this.zone = zone; lastPlan = null; }
+
     private boolean prefix;
     private Duplicate duplicates = Duplicate.ERROR;
     private BiFunction<String, String, String> globalConverter;
@@ -158,7 +163,7 @@ final class Mapping<T> {
             int index = find(names, rule);
             if (index >= 0) {
                 if (slots[index] == 0) slots[index] = width++;
-                columns.add(new Column(field, index, slots[index], rule.format, converterFor(rule, header.get(index))));
+                columns.add(new Column(field, index, slots[index], rule.format, converterFor(rule, header.get(index)),zone));
             } else if (rules.containsKey(key)) {
                 throw new IllegalArgumentException("No header for " + key + " among " + Arrays.toString(rule.aliases));
             }
@@ -206,13 +211,13 @@ final class Mapping<T> {
         final Function<String, String> converter;
         final int integralKind;
 
-        Column(Field field, int index, int slot, DateTimeFormatter format, Function<String, String> converter) {
+        Column(Field field, int index, int slot, DateTimeFormatter format, Function<String, String> converter, ZoneId zone) {
             this.field = field;
             this.index = index;
             this.slot = slot;
             this.converter = converter;
             field.setAccessible(true);
-            decoder = Values.decoder(field.getType(), format);
+            decoder = Values.decoder(field.getType(), format, zone);
             Class<?> type = field.getType();
             integralKind = converter != null || format != null ? 0
                     : type == long.class ? 1 : type == Long.class ? 2
@@ -276,6 +281,8 @@ final class Mapping<T> {
         int width = 1;
         for (int i = 0; i < fields.length; i++) {
             String name = fields[i].header;
+            if (fields[i].type == java.util.Date.class)
+                fields[i] = new ProjectedColumn(name,Values.decoder(java.util.Date.class,null,zone)::decode);
             int index = find(names,new Rule(null,false,new String[]{name},null,null));
             if (index < 0) throw new IllegalArgumentException("No header for " + name);
             if (slots[index] == 0) slots[index] = width++;

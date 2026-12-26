@@ -63,6 +63,7 @@ public final class RowBindTest {
             checkpointCounts(csv,xlsx,xlsb);
             saveBatches(csv,xlsx,xlsb);
             arrayProjection(csv,xlsx,xlsb);
+            legacyDates(csv,xlsx,xlsb);
             emptyInputs(csv,xlsx,xlsb);
             System.out.println(checks + " checks passed");
         } finally {
@@ -70,6 +71,41 @@ public final class RowBindTest {
             Files.deleteIfExists(xlsx);
             Files.deleteIfExists(xlsb);
         }
+    }
+
+    static class Legacy { java.util.Date date; }
+
+    private static void legacyDates(Path csv,Path xlsx,Path xlsb) throws Exception {
+        write(csv,"date\n2026-03-08T02:30:00.123\n2026-11-01T01:30:00.123\n");
+        RowBind<Legacy> reader = RowBind.read(csv,Legacy.class);
+        eq(java.time.Instant.parse("2026-03-08T02:30:00.123Z"),reader.read(1).get(0).date.toInstant());
+        java.time.ZoneId ny = java.time.ZoneId.of("America/New_York");
+        List<Legacy> rows = reader.timeZone(ny).readAll();
+        eq(java.time.Instant.parse("2026-03-08T07:30:00.123Z"),rows.get(0).date.toInstant());
+        eq(java.time.Instant.parse("2026-11-01T05:30:00.123Z"),rows.get(1).date.toInstant());
+        try (RowCursor<Object[]> cursor = RowBind.raw(csv).timeZone(ny)
+                .reusingCursor(new ProjectedColumn("date",java.util.Date.class))) {
+            java.util.Date retained = (java.util.Date)cursor.next()[0];
+            eq(rows.get(0).date,retained);
+            retained.setTime(0);
+            eq(rows.get(1).date,cursor.next()[0]);
+        }
+        write(csv,"date\n#29/02/2024\n");
+        eq(java.time.Instant.parse("2024-02-29T00:00:00Z"),RowBind.read(csv,Legacy.class)
+                .map("date",dateFormat("dd/MM/yyyy"),v -> v.substring(1)).read(1).get(0).date.toInstant());
+        Fixtures.workbook(xlsx,3,false);
+        BinaryFixtures.workbook(xlsb,3,false);
+        for (Path file : Arrays.asList(xlsx,xlsb)) {
+            Legacy value = RowBind.read(file,Legacy.class).sheet(1).headerRow(file == xlsx ? 1 : 3)
+                    .allowFormulas(true).read(1).get(0);
+            eq(java.time.Instant.parse(file == xlsx ? "1900-03-01T12:00:00Z" : "1904-03-02T12:00:00Z"),
+                    value.date.toInstant());
+            try (RowCursor<Object[]> cursor = RowBind.raw(file).sheet(1).headerRow(file == xlsx ? 1 : 3)
+                    .allowFormulas(true).reusingCursor(new ProjectedColumn("date",java.util.Date.class))) {
+                eq(value.date,cursor.next()[0]);
+            }
+        }
+        eq(LocalDateTime.of(1899,12,30,18,0),ProjectedColumn.decoder(LocalDateTime.class).decode("-0.25",true,false));
     }
 
     private static void isoDates() throws Exception {

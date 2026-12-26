@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.ResolverStyle;
@@ -49,6 +50,13 @@ public final class RowBind<T> {
     private ReadReport last;
 
     public static RowBind<RowView> raw(Path file) { return new RowBind<>(file,RowView.class); }
+    /** Zone for java.util.Date fields and projections. Defaults to UTC. */
+    public RowBind<T> timeZone(ZoneId zone) {
+        mutable();
+        mapping.timeZone(Objects.requireNonNull(zone,"zone"));
+        return this;
+    }
+
     public RowBind<T> cancellationCheck(Runnable callback) { mutable(); check = Objects.requireNonNull(callback); return this; }
     public RowBind<T> limits(ReadLimits value) { mutable(); limits = Objects.requireNonNull(value); return this; }
     public RowBind<T> sharedStrings(Storage mode, long bytes) {
