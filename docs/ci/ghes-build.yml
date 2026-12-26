@@ -1,0 +1,42 @@
+# Copy to .github/workflows/build.yml in your internal repository.
+# Use the checkout and artifact action versions approved on your GHES instance.
+name: Build RowBind offline
+on:
+  workflow_dispatch:
+    inputs:
+      modules:
+        description: Modules to package
+        type: choice
+        required: true
+        default: core
+        options: [core, all]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: [self-hosted, linux, rowbind]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and test with the local JDK
+        shell: sh
+        env:
+          MODULES: ${{ inputs.modules }}
+          DRIVER_PATH: ${{ vars.MSSQL_JDBC_JAR }}
+        run: |
+          set -eu
+          if [ -n "$DRIVER_PATH" ]; then export MSSQL_JDBC_JAR="$DRIVER_PATH"; fi
+          sh build.sh "$MODULES"
+          cd "target/dist/$MODULES"
+          sha256sum -c SHA256SUMS
+      - name: Archive JARs and checksums
+        uses: actions/upload-artifact@v3
+        with:
+          name: rowbind-${{ inputs.modules }}-${{ github.sha }}
+          path: target/dist/${{ inputs.modules }}/
+          if-no-files-found: error
+          retention-days: 14

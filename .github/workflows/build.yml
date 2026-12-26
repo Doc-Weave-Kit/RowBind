@@ -1,0 +1,68 @@
+name: Build RowBind JARs
+on:
+  workflow_dispatch:
+    inputs:
+      modules:
+        description: Modules to package
+        type: choice
+        required: true
+        default: core
+        options: [core, all]
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MODULES: ${{ inputs.modules || 'all' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+      - name: Resolve the adapter driver from Maven Central
+        if: env.MODULES == 'all'
+        shell: bash
+        run: |
+          version=$(python3 -c 'import xml.etree.ElementTree as ET; print(ET.parse("rowbind-mssql/pom.xml").findtext("{*}properties/{*}mssql.version"))')
+          mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy \
+            "-Dartifact=com.microsoft.sqlserver:mssql-jdbc:$version" \
+            "-DoutputDirectory=$RUNNER_TEMP/jdbc"
+          echo "MSSQL_JDBC_JAR=$RUNNER_TEMP/jdbc/mssql-jdbc-$version.jar" >> "$GITHUB_ENV"
+      - name: Build, test and verify archives
+        run: |
+          sh build.sh "$MODULES"
+          cd "target/dist/$MODULES"
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rowbind-${{ env.MODULES }}-${{ github.sha }}
+          path: target/dist/${{ env.MODULES }}/
+          if-no-files-found: error
+          retention-days: 14
+
+  windows:
+    if: github.server_url == 'https://github.com'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+      - name: Check Windows launcher without a driver
+        shell: cmd
+        run: build.bat core
