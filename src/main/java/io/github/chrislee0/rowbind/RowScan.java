@@ -113,10 +113,20 @@ final class RowScan<T> {
         boolean integral = Math.abs(value) <= 9007199254740991L && value == (long)value;
         long bits = Double.doubleToRawLongBits(value);
         if (mode == RowBuffer.DECIMAL) {
-            if (!integral) return false;
+            java.math.BigDecimal decimal;
+            if (integral) decimal = java.math.BigDecimal.valueOf((long)value);
+            else {
+                // Only use a compact scaled long when Double.toString would use
+                // plain decimal notation and exactly the same number of digits.
+                if (Math.abs(value)>=1e7) return false;
+                long cents = Math.round(value*100);
+                if (cents/100d != value) return false;
+                decimal = cents%10==0 ? java.math.BigDecimal.valueOf(cents/10,1)
+                        : java.math.BigDecimal.valueOf(cents,2);
+            }
             if (limits.cellChars < 17 && Xlsb.numberText(value).length() > limits.cellChars)
                 throw new IOException("Cell limit exceeded");
-            buffer.decimal(plan.slot(column),java.math.BigDecimal.valueOf((long)value));
+            buffer.decimal(plan.slot(column),decimal);
             deferredNumbers++;
             nonempty = true;
             return true;
@@ -128,8 +138,12 @@ final class RowScan<T> {
             if (value != 0 && value != 1) return false;
             bits = (long)value;
         } else if (mode == RowBuffer.FLOAT && !integral && (double)(float)value != value) {
-            // A decimal-to-float parse may round differently near a float midpoint.
-            return false;
+            // Preserve decimal parsing when the double might straddle a float midpoint.
+            float rounded = (float)value;
+            if (!Float.isFinite(rounded)) return false;
+            float neighbor = rounded < value ? Math.nextUp(rounded) : Math.nextDown(rounded);
+            if (!Float.isFinite(neighbor) ||
+                    Math.abs(value-((double)rounded+neighbor)*0.5) <= Math.ulp(value)) return false;
         } else if (flag && mode == RowBuffer.SERIAL) {
             return false;
         }

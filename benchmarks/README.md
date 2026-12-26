@@ -230,3 +230,31 @@ mutable columns. Exact-only booleans lose accepted input forms. The date loop
 reuses two strings, unlike high-cardinality production files. Do not infer
 end-to-end gains. A second ExcelMatrix run was slower across both formats
 (XLSX narrow 17,771, wide 18,955 rows/s) with unchanged allocations.
+
+## StAX profile and P0 conversion checks
+
+XmlProfile.java measures the generated 3,000-row, 82-cell worksheet on Zulu
+8u452 at 64 MiB with Serial GC. Median of five after two warm-ups. Compile
+beside ExcelMatrix and the test fixtures. This isolates XML costs from mapping.
+
+| Worksheet traversal | ms | B/row |
+|---|---:|---:|
+| ASCII start-cell counter, 32 KiB | 22.3 | 16.9 |
+| StAX events and cell names | 117.4 | 21.4 |
+| Also request cell type attributes | 119.2 | 2,630.9 |
+| Also materialize text | 121.9 | 5,559.6 |
+
+With attributes, 8/32/64 KiB buffers took 121.1/119.2/119.6 ms. Keep 32 KiB.
+The ASCII counter recognizes only the fixture's opening cell tags. It cannot
+validate formulas, namespaces, malformed content or entities. Its time is
+a lower bound, not a parser replacement. The allocation difference is mainly
+attribute and text materialization. Skipped cells still need type checks
+to enforce shared-string limits and validate cached formulas.
+
+ExcelMatrix paired snapshots (24e65e1 vs initial lambda prototype) showed
+28,648 vs 26,801 rows/s narrow and 27,230 vs 24,028 wide. Both runs allocated
+2,783 B/row narrow and 6,338 B/row wide. Throughput varied across trials.
+
+The final byte-dispatch trial reported 22,923 narrow and 18,759 wide at
+unchanged allocation. CPU contention makes isolated wall-clock samples
+unreliable. This remains an observed regression, not a speedup.

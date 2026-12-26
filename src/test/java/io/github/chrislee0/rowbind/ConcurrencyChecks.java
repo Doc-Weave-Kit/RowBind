@@ -61,7 +61,7 @@ public final class ConcurrencyChecks {
             }
             char[] decimal = "x-1.230e+4y".toCharArray();
             check(NumberSlice.parse(sparse,1,RowBuffer.DECIMAL,decimal,1,9,false,false));
-            check(new java.math.BigDecimal("-1.230e+4").equals(sparse.nativeValue(1,java.math.BigDecimal.class,false,null)));
+            check(new java.math.BigDecimal("-1.230e+4").equals(sparse.nativeValue(1,RowBuffer.target(java.math.BigDecimal.class),false,null)));
         System.out.println("Concurrency checks passed");
     }
 }

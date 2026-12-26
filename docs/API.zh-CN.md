@@ -129,3 +129,7 @@ File 重载委托给 Path。`RowBind.withInput(stream,".xlsx",maxBytes,
 p -> RowBind.raw(p).preview(10))` 限量暂存输入到磁盘，回调结束即删除，输入流由调用方关闭。
 禁止返回仍在使用的游标。flatMap 逐个读取并关闭可关闭的子迭代器。mapMulti 按源行复用一个缓冲区，
 不能留存 emit 或修改已发出的值。单行拆分数量很大时使用 flatMap。
+
+原生目标转换在表头绑定时确定。整数 Excel 日期直接生成 LocalDate 并可转为 JDBC Date。
+带小数的日期保留原有毫秒舍入与纪元规则。二进制 Float 在舍入边界回退到文本解析。
+多段富文本中后续片段的转义字符在原缓冲区解码。

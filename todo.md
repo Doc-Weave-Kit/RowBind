@@ -5,11 +5,6 @@ Breaking changes are welcome. Reuse the parsers and projection plans. Update bot
 language guides, examples and tests with each change, then remove the finished item.
 See [measurements](benchmarks/README.md) and [integration status](docs/STREAMING-BULK-COPY-DESIGN.md).
 
-## P0 — throughput and allocation
-
-- [ ] Profile remaining XLSX StAX event and tag allocation, especially on wide sheets. Repeat the wide regression measurement.
-- [ ] Move remaining per-cell type decisions into compiled column converters. Reduce XLSB floating-point/decimal intermediates, create JDBC temporal values directly where safe and avoid redundant large-text substring/copy operations. Preserve precision, epoch, system-zone defaults and explicit zone overrides.
-
 ## P1 — concurrency and ownership
 
 - [ ] Document and stress pool starvation and lock cycles. Cover producers acquiring a second connection, database locks across queue waits, application locks held while joining and jobs awaiting children in the same saturated executor. Keep admission within connection and worker budgets.
@@ -19,7 +14,7 @@ See [measurements](benchmarks/README.md) and [integration status](docs/STREAMING
 
 ## P1 — measured hot paths
 
-- [ ] Tune ZIP buffers and benchmark UTF-8 CSV byte scanning with fallback.
+- [ ] Benchmark UTF-8 CSV byte scanning with fallback.
 - [ ] Coalesce redundant cancellation checks without weakening stop latency. Reduce repeated malformed-row diagnostic cost. Add allocation regression checks to the benchmark suite.
 
 ## P2 — orchestration and experiments

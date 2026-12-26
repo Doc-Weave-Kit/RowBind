@@ -208,9 +208,7 @@ final class Xml implements Closeable {
                     break;
                 case XMLStreamConstants.END_ELEMENT:
                     if (escaped) {
-                        String decoded = unescape(out.substring(start));
-                        out.setLength(start);
-                        out.append(decoded);
+                        decodeRun(out,start);
                     }
                     if (out.length() > limit) throw new XMLStreamException("Cell limit exceeded");
                     return;
@@ -220,6 +218,27 @@ final class Xml implements Closeable {
                 default: throw new XMLStreamException("Expected text content",reader.getLocation());
             }
         }
+    }
+
+    // Compact in place without making a substring of a large run. Do not decode
+    // characters produced by an escape a second time.
+    static void decodeRun(StringBuilder out, int start) {
+        int write = start;
+        for (int read=start, end=out.length(); read<end; read++) {
+            char ch = out.charAt(read);
+            if (ch=='_' && read+6<end && out.charAt(read+1)=='x' && out.charAt(read+6)=='_') {
+                int value = 0;
+                for (int digit=read+2; digit<read+6; digit++) {
+                    int hex = Character.digit(out.charAt(digit),16);
+                    if (hex < 0) { value = -1; break; }
+                    value = (value<<4) | hex;
+                }
+                if (value>=0) { ch=(char)value; read+=6; }
+            }
+            if (write!=read) out.setCharAt(write,ch);
+            write++;
+        }
+        out.setLength(write);
     }
 
     /** Join rich text runs, excluding phonetic annotations. */

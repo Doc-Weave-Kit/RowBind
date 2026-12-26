@@ -128,3 +128,8 @@ when the callback exits. The caller closes the stream. Never return a live curso
 flatMap takes a function returning an iterator and closes AutoCloseable children.
 mapMulti reuses one buffer for a source row, so use flatMap for unbounded splits.
 Never retain the emitter or mutate already emitted values.
+
+Native target conversion is selected at header binding. Whole Excel days go
+directly to LocalDate and JDBC Date. Fractional days keep the millisecond
+rounding and epoch rules. Binary Float falls back at rounding boundaries.
+Rich-text escape removal compacts each additional run in place.

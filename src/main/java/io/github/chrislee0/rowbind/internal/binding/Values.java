@@ -154,10 +154,14 @@ public final class Values {
         return excelDate(days,Math.round(millis),date1904);
     }
 
-    private static LocalDateTime excelDate(long days,long millis,boolean date1904) {
+    public static LocalDate excelDay(long days,boolean date1904) {
         if (!date1904 && days == 60) throw new IllegalArgumentException("Excel's fictitious 1900-02-29");
         LocalDate epoch = date1904 ? EPOCH_1904 : days < 60 ? EARLY_1900 : EPOCH_1900;
-        LocalDate day = epoch.plusDays(days);
+        return epoch.plusDays(days);
+    }
+
+    private static LocalDateTime excelDate(long days,long millis,boolean date1904) {
+        LocalDate day = excelDay(days,date1904);
         if (millis == 86400000) return day.plusDays(1).atStartOfDay();
         return day.atTime(LocalTime.ofNanoOfDay(millis * 1000000));
     }

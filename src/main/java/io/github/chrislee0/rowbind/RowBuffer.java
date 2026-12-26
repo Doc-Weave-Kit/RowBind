@@ -86,34 +86,52 @@ final class RowBuffer {
 
     static final byte FLOAT = 6, DECIMAL = 7;
 
-    Object nativeValue(int slot, Class<?> target, boolean date1904, ZoneId zone) {
+    // The parse mode is shared by all destinations of a slot. The target code
+    // belongs to a single destination and is resolved once at header binding.
+    private static final byte INT32=8, INT16=9, INT8=10, DAY=11, TIME=12, INSTANT=13;
+
+    static byte target(Class<?> type) {
+        if (type==int.class || type==Integer.class) return INT32;
+        if (type==short.class || type==Short.class) return INT16;
+        if (type==byte.class || type==Byte.class) return INT8;
+        if (type==LocalDate.class) return DAY;
+        if (type==LocalTime.class) return TIME;
+        if (type==Date.class) return INSTANT;
+        return mode(type);
+    }
+
+    Object nativeValue(int slot, byte target, boolean epoch, ZoneId zone) {
         long value = bits[slot];
-        switch (tags[slot]) {
-            case DECIMAL: return decimals[slot];
-            case BOOL: return value != 0;
-            case INTEGER:
-                if (target == Long.class || target == long.class) return value;
-                if (target == Integer.class || target == int.class) return Math.toIntExact(value);
-                if (target == Short.class || target == short.class) {
-                    if ((short)value != value) throw new ArithmeticException("Short overflow");
-                    return (short)value;
-                }
+        switch (target) {
+            case INTEGER: return value;
+            case INT32: return Math.toIntExact(value);
+            case INT16:
+                if ((short)value != value) throw new ArithmeticException("Short overflow");
+                return (short)value;
+            case INT8:
                 if ((byte)value != value) throw new ArithmeticException("Byte overflow");
                 return (byte)value;
+            case BOOL: return value!=0;
             case REAL: return Double.longBitsToDouble(value);
             case FLOAT: return (float)Double.longBitsToDouble(value);
-            case SERIAL:
-                LocalDateTime local = dates == null ? null : dates[slot];
-                if (local == null) {
-                    local = Values.excelDate(Double.longBitsToDouble(value),date1904);
-                    if (dates != null) dates[slot] = local;
-                }
-                if (target == LocalDate.class) return local.toLocalDate();
-                if (target == LocalTime.class) return local.toLocalTime();
-                if (target == Date.class) return Date.from(local.atZone(zone).toInstant());
-                return local;
-            default: throw new IllegalStateException("Expected native value");
+            case DECIMAL: return decimals[slot];
+            case DAY:
+                double serial = Double.longBitsToDouble(value);
+                if (dates==null && Math.abs(serial)<=1e9 && serial==(long)serial)
+                    return Values.excelDay((long)serial,epoch);
+                return local(slot,epoch).toLocalDate();
+            case TIME: return local(slot,epoch).toLocalTime();
+            case INSTANT: return Date.from(local(slot,epoch).atZone(zone).toInstant());
+            case SERIAL: return local(slot,epoch);
+            default: throw new IllegalStateException("Expected native column");
         }
+    }
+
+    private LocalDateTime local(int slot,boolean epoch) {
+        if (dates != null && dates[slot] != null) return dates[slot];
+        LocalDateTime value = Values.excelDate(Double.longBitsToDouble(bits[slot]),epoch);
+        if (dates != null) dates[slot] = value;
+        return value;
     }
 
     String diagnostic(int slot) {

@@ -176,3 +176,9 @@ Reader templates now create independent file sessions. Metadata-only sheet enume
 Import progress now separates source, transformed, handed-off and committed rows. Checked asynchronous output carries source coordinates. Arbitrary reordering limits attribution.
 
 The default spill index now uses eight bytes. Two cache probes avoid alternating-slot misses. Sparse projections visit populated slots only for one-to-one layouts without defaulting. Large limits retain the wide index. Java 8 tests cover both encodings.
+
+P0 follow-up completed. Native converters are selected per layout. XLSB cent
+values and unambiguous float values avoid decimal text. Integral serial dates
+skip time construction. Timestamp retains the JDK local-time conversion for
+DST and precision. See [allocation profiles and wide results](../benchmarks/README.md).
+No general speedup is claimed.

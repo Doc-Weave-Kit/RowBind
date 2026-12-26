@@ -220,7 +220,9 @@ final class Mapping<T> {
         final int slot;
         final Values.Decoder decoder;
         final Function<String, String> converter;
+        final byte nativeTarget;
         final int integralKind;
+        final boolean primitiveDouble, primitiveBoolean;
         final byte mode;
 
         Column(Field field, int index, int slot, DateTimeFormatter format, Function<String, String> converter, ZoneId zone) {
@@ -231,6 +233,9 @@ final class Mapping<T> {
             field.setAccessible(true);
             decoder = FixedDates.decoder(field.getType(),format,zone,converter != null);
             Class<?> type = field.getType();
+            nativeTarget = RowBuffer.target(type);
+            primitiveDouble = type==double.class;
+            primitiveBoolean = type==boolean.class;
             mode = converter != null || format != null ? RowBuffer.TEXT : RowBuffer.mode(type);
             integralKind = converter != null || format != null ? 0
                     : type == long.class ? 1 : type == Long.class ? 2
@@ -321,6 +326,7 @@ final class Mapping<T> {
         private final int[] indices, inputs;
         private final ProjectedColumn[] fields;
         private final Function<String,String>[] converters;
+        private final byte[] nativeTargets;
         private final ProjectedColumn.Decoder[] decoders;
         private final int[] computed;
         private final boolean sparse;
@@ -335,6 +341,7 @@ final class Mapping<T> {
             this.fields = fields;
             converters = new Function[fields.length];
             decoders = new ProjectedColumn.Decoder[fields.length];
+            nativeTargets = new byte[fields.length];
             int[] virtual = new int[fields.length];
             int size = 0;
             boolean direct = width >= 256 && width == fields.length+1;
@@ -349,6 +356,7 @@ final class Mapping<T> {
                 converters[i] = field.converter != null ? field.converter :
                         converter == null ? null : value -> converter.apply(value,actual);
                 Class<?> type = fields[i].type;
+                nativeTargets[i] = RowBuffer.target(type);
                 decoders[i] = field.format != null || type == java.util.Date.class
                         ? FixedDates.decoder(type,field.format,zone,converters[i] != null)::decode : field.decoder;
                 require(inputs[i],converters[i] == null && field.format == null ? RowBuffer.mode(type) : RowBuffer.TEXT);
@@ -371,7 +379,7 @@ final class Mapping<T> {
                 output[i] = null;
                 try {
                     if (buffer.tag(slot) > RowBuffer.TEXT) {
-                        output[i] = buffer.nativeValue(slot,fields[i].type,date1904,zone);
+                        output[i] = buffer.nativeValue(slot,nativeTargets[i],date1904,zone);
                     } else if (text != null) {
                         if (converters[i] != null) text = converters[i].apply(text);
                         if (text != null && !text.isEmpty()) output[i] = decoders[i].decode(text,excel,date1904);
@@ -434,11 +442,11 @@ final class Mapping<T> {
                         value = Long.toString(integer);
                     }
                     else if (tag > RowBuffer.TEXT) {
-                        if (tag == RowBuffer.REAL && column.field.getType() == double.class)
+                        if (tag == RowBuffer.REAL && column.primitiveDouble)
                             column.field.setDouble(result,Double.longBitsToDouble(buffer.bits(column.slot)));
-                        else if (tag == RowBuffer.BOOL && column.field.getType() == boolean.class)
+                        else if (tag == RowBuffer.BOOL && column.primitiveBoolean)
                             column.field.setBoolean(result,buffer.bits(column.slot) != 0);
-                        else column.field.set(result,buffer.nativeValue(column.slot,column.field.getType(),date1904,zone));
+                        else column.field.set(result,buffer.nativeValue(column.slot,column.nativeTarget,date1904,zone));
                         continue;
                     }
                     if (column.converter != null) {
