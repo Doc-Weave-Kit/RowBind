@@ -20,7 +20,9 @@ final class ImportOptions {
     long acquire;
     long wait = TimeUnit.SECONDS.toNanos(5);
     Consumer<ImportReport> report, progress;
-    long interval;
+    long interval, printInterval;
+    Consumer<String> printer;
+    boolean detailed;
     ImportOptions() {}
     ImportOptions(ImportOptions other) {
         pipeline = other.pipeline;
@@ -38,5 +40,8 @@ final class ImportOptions {
         report = other.report;
         progress = other.progress;
         interval = other.interval;
+        printInterval = other.printInterval;
+        printer = other.printer;
+        detailed = other.detailed;
     }
 }

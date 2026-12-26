@@ -80,7 +80,12 @@ final class JdbcLease implements AutoCloseable {
             attached.close();
             if (rollback) {
                 input.status.stage = "rollback";
-                owned.rollback();
+                if (input.metrics == null) owned.rollback();
+                else {
+                    long start = System.nanoTime();
+                    try { owned.rollback(); }
+                    finally { input.metrics.rollback = System.nanoTime()-start; }
+                }
             }
             input.status.stage = "closing";
         } catch (SQLException | RuntimeException | Error failure) {
@@ -90,6 +95,7 @@ final class JdbcLease implements AutoCloseable {
     }
 
     @Override public void close() throws SQLException {
+        long start = input.metrics == null ? 0 : System.nanoTime();
         input.status.stage = "detaching";
         try {
             if (options.resources == null) { release(); return; }
@@ -111,6 +117,8 @@ final class JdbcLease implements AutoCloseable {
         } catch (SQLException | RuntimeException | Error failure) {
             if (rollback) input.outcome = ImportReport.Outcome.UNKNOWN;
             throw failure;
+        } finally {
+            if (input.metrics != null) input.metrics.jdbcCleanup = System.nanoTime()-start;
         }
     }
 }

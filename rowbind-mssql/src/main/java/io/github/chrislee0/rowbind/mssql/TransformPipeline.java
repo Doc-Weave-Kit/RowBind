@@ -40,17 +40,26 @@ final class TransformPipeline {
             throw new IllegalStateException("Raw map/transform requires a Path or RowBind.raw reader, not Object[] input");
     }
 
-    RowCursor<Object[]> file(RowBind<RowView> reader, BulkSchema schema, ImportOptions options, boolean sync)
+    RowCursor<Object[]> file(RowBind<RowView> reader, BulkSchema schema, ImportOptions options, boolean sync,
+                             ImportMetrics metrics)
             throws IOException {
+        if (metrics != null) metrics.transformed = raw != null || !mapped.isEmpty();
+        long start = metrics == null ? 0 : System.nanoTime();
         if (raw != null) {
-            RowCursor<RowView> input = reader.cursor();
+            RowCursor<RowView> input;
+            try { input = reader.cursor(); }
+            finally { if (metrics != null) metrics.open = System.nanoTime()-start; }
+            if (metrics != null) metrics.scan.attach(input);
             if (options.token != null || (sync && options.check != null)) {
                 input = input.map(view -> { check(options, sync); return view; });
             }
             return arrays(raw.apply(input), options, sync);
         }
-        if (mapped.isEmpty()) return schema.project(reader); // Keep the direct reusable buffer.
-        return apply(schema.projectOwned(reader), options, sync, true);
+        RowCursor<Object[]> input;
+        try { input = mapped.isEmpty() ? schema.project(reader) : schema.projectOwned(reader); }
+        finally { if (metrics != null) metrics.open = System.nanoTime()-start; }
+        if (metrics != null) metrics.scan.attach(input);
+        return mapped.isEmpty() ? input : apply(input, options, sync, true);
     }
 
     RowCursor<Object[]> arrays(RowCursor<Object[]> rows, ImportOptions options, boolean sync) {

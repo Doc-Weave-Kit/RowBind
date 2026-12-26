@@ -17,9 +17,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /** Single producer and single consumer. Only the calling thread touches JDBC. */
-final class BulkInput implements Iterator<Object[]>, AutoCloseable {
+class BulkInput implements Iterator<Object[]>, AutoCloseable {
     private static final Object[] WAKE = new Object[0];
     private final RowCursor<Object[]> sync;
+    final ImportStatistics stats;
+    final ImportMetrics metrics;
     private final ArrayBlockingQueue<Object> queue;
     private ArrayBlockingQueue<Block> free;
     private Block draining;
@@ -63,6 +65,13 @@ final class BulkInput implements Iterator<Object[]>, AutoCloseable {
         if (config.progress != null && sent % config.interval == 0) progress();
     }
 
+    void refreshSource() {
+        if (sync != null) {
+            sourceRows = sync.sourceRows();
+            errors = sync.readErrors();
+        }
+    }
+
     void progress() {
         if (config.progress != null) config.progress.accept(new ImportReport(this,null));
     }
@@ -102,15 +111,20 @@ final class BulkInput implements Iterator<Object[]>, AutoCloseable {
     private final ImportOptions config;
     private Connection attached;
 
-    BulkInput(RowCursor<Object[]> rows, ImportOptions config) {
+    BulkInput(RowCursor<Object[]> rows, ImportOptions config, ImportStatistics stats) {
         this.config = config;
-        sync = Objects.requireNonNull(rows,"rows");
+        this.stats = stats;
+        metrics = stats == null ? null : stats.metrics;
+        Objects.requireNonNull(rows,"rows");
+        sync = metrics == null ? rows : metrics.observe(rows);
         queue = null;
         worker = null;
     }
 
-    BulkInput(int capacity, RowBindBulkCopy.CursorFactory source, ImportOptions config, RowCursor<Object[]> owned) {
+    BulkInput(int capacity, RowBindBulkCopy.CursorFactory source, ImportOptions config, RowCursor<Object[]> owned, ImportStatistics stats) {
         this.config = config;
+        this.stats = stats;
+        metrics = stats == null ? null : stats.metrics;
         sync = null;
         try {
             queue = new ArrayBlockingQueue<>(capacity);
@@ -126,6 +140,39 @@ final class BulkInput implements Iterator<Object[]>, AutoCloseable {
             }
             throw start;
         }
+    }
+
+    // Select the hot path once. Subclasses are stateless because the async constructor
+    // may start the producer before it returns. All state is initialized by the base.
+    static class Reporting extends BulkInput {
+        Reporting(RowCursor<Object[]> rows, ImportOptions options, ImportStatistics stats) {
+            super(rows,options,stats);
+        }
+        Reporting(int capacity, RowBindBulkCopy.CursorFactory source, ImportOptions options,
+                  RowCursor<Object[]> owned, ImportStatistics stats) {
+            super(capacity,source,options,owned,stats);
+        }
+        @Override void delivered() {
+            super.delivered();
+            stats.delivered(this);
+        }
+    }
+
+    static final class Detailed extends Reporting {
+        Detailed(RowCursor<Object[]> rows, ImportOptions options, ImportStatistics stats) {
+            super(rows,options,stats);
+        }
+        Detailed(int capacity, RowBindBulkCopy.CursorFactory source, ImportOptions options,
+                 RowCursor<Object[]> owned, ImportStatistics stats) {
+            super(capacity,source,options,owned,stats);
+        }
+        @Override boolean offer(ArrayBlockingQueue<Object> target, Object item) throws InterruptedException {
+            return metrics.offer(target,item);
+        }
+        @Override Object poll(ArrayBlockingQueue<Object> source) throws InterruptedException {
+            return metrics.poll(source);
+        }
+        @Override Object[] copyRow(Object[] values) { return metrics.snapshot(values); }
     }
 
     boolean terminated() { return worker == null || !worker.isAlive(); }
@@ -166,8 +213,18 @@ final class BulkInput implements Iterator<Object[]>, AutoCloseable {
         }
     }
 
+    boolean offer(ArrayBlockingQueue<Object> target, Object item) throws InterruptedException {
+        return target.offer(item,50,TimeUnit.MILLISECONDS);
+    }
+
+    Object poll(ArrayBlockingQueue<Object> source) throws InterruptedException {
+        return source.poll(50,TimeUnit.MILLISECONDS);
+    }
+
+    Object[] copyRow(Object[] values) { return snapshot(values); }
+
     private void publish(Object item) throws InterruptedException {
-        while (!stopping && !queue.offer(item,50,TimeUnit.MILLISECONDS))
+        while (!stopping && !offer(queue,item))
             if (config.token != null) config.token.run();
     }
 
@@ -194,12 +251,13 @@ final class BulkInput implements Iterator<Object[]>, AutoCloseable {
 
     private void produce(RowBindBulkCopy.CursorFactory source) {
         RowCursor<Object[]> opened = null;
-        try (RowCursor<Object[]> cursor = opened = source.open()) {
+        try (RowCursor<Object[]> cursor = opened = stats == null ? source.open() :
+                stats.observeProducer(this,source.open())) {
             Block block = null;
             while (!stopping && cursor.hasNext()) {
                 if (config.token != null) config.token.run();
                 else if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
-                Object[] row = snapshot(cursor.next());
+                Object[] row = copyRow(cursor.next());
                 transformed++;
                 Object item = row;
                 if (config.progress != null || config.report != null || config.trace) {
@@ -320,7 +378,7 @@ final class BulkInput implements Iterator<Object[]>, AutoCloseable {
             }
             boolean finished = done;
             try {
-                Object row = finished ? queue.poll() : queue.poll(50,TimeUnit.MILLISECONDS);
+                Object row = finished ? queue.poll() : poll(queue);
                 check();
                 if (row == WAKE || (row == null && finished)) return false;
                 if (row instanceof Block) {
@@ -353,6 +411,13 @@ final class BulkInput implements Iterator<Object[]>, AutoCloseable {
     }
 
     @Override public void close() {
+        if (metrics == null) { release(); return; }
+        long start = System.nanoTime();
+        try { release(); }
+        finally { metrics.inputCleanup = System.nanoTime()-start; }
+    }
+
+    private void release() {
         if (sync != null) {
             file = sync.file(); sheet = sync.sheet();
             sourceRows = sync.sourceRows();

@@ -362,3 +362,44 @@ transaction and failure matrix. The SPSC ring was slower in another run
 took 123/193/233 ms and feedback-driven concurrency 169 ms. A previous
 run favored four lanes. Keep an explicit resource budget, bounded queues
 and optional block handoff. No automatic tuning or new queue was enabled.
+
+## Bulk Copy statistics overhead
+
+[StatisticsBenchmark.java](StatisticsBenchmark.java) exercises a synchronous CSV import,
+three projected columns out of four, BASIC validation, a counting sender and a no-I/O
+printer every 50,000 driver rows. This excludes SQL Server, network and log storage.
+The benchmark asserts all values and counts. Baseline is main at `dbea584` before
+optional headers, statistics and validator selection.
+
+OpenJDK 11.0.26, Linux x86-64, Microsoft JDBC 13.6.2.jre8. One pinned CPU, 800,000 rows,
+five warmups and nine timed runs per JVM. Three JVMs per mode, in alternating order.
+Values are medians of fork medians. Allocation and CPU are for the caller thread.
+
+| Mode | Wall ms | Fork wall range ms | CPU ms | Bytes/row |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline | 164.944 | 163.340–212.985 | 159.543 | 64.1215 |
+| Off | 154.387 | 150.404–184.071 | 152.427 | 64.1215 |
+| Simple | 173.538 | 166.643–173.711 | 159.972 | 64.2086 |
+| Detailed | 191.640 | 191.009–196.940 | 186.201 | 64.2754 |
+
+Simple and detailed wall medians were respectively 12.4% and 24.1% above off in
+this reader-heavy test. The baseline and off ranges overlap. An earlier intermediate
+implementation measured 137.259 ms baseline and 146.535 ms off, prompting a revision
+to retain the original synchronous cursor calls. The spread prevents claiming
+a speedup or proving zero overhead. No extra per-row allocation was visible with
+statistics off at this precision. Repeat on the target JVM, files and logger.
+
+Compile the benchmark once against the updated classes. For the baseline, use its own
+core and adapter jars at runtime with the same benchmark class and `off`. Adjust the
+CPU number for the host.
+
+```sh
+mkdir -p target/bench
+javac --release 8 -cp "target/dist/all/*:$MSSQL_JDBC_JAR" -d target/bench benchmarks/StatisticsBenchmark.java
+for mode in off simple detailed
+do
+    taskset -c 3 java -Xbatch -XX:-TieredCompilation -XX:+UseSerialGC -Xmx128m -Xms128m \
+        -cp "target/bench:target/dist/all/*:$MSSQL_JDBC_JAR" \
+        io.github.chrislee0.rowbind.mssql.StatisticsBenchmark "$mode" 800000
+done
+```

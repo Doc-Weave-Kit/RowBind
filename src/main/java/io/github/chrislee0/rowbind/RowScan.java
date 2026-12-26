@@ -23,6 +23,7 @@ final class RowScan<T> {
     private final Consumer<ReadReport> listener;
     private final long interval, millis;
     private long last = start;
+    boolean beforeHeader() { return buffer == null; }
     boolean headerOnly;
     List<String> headers() { return header; }
     private List<String> header = new ArrayList<>();

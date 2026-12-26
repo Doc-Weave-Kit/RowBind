@@ -372,3 +372,56 @@ STRICT 或启用报告时，异步行携带输出时最后读取的文件、工�
 
 跨线程前复制 byte[]、支持的日期和 RowView。拒绝嵌套数组和未知可变对象，应预先转换为标量。
 复制期间不得从另一线程修改对象。
+
+### 导入统计与瓶颈诊断
+
+```java
+// 选择一种配置。重复配置统计时以最后一次为准。
+RowBindBulkCopy regular = writer.printSimpleStatistics(50_000, log::info);
+RowBindBulkCopy investigate = writer.printDetailedStatistics(log::info);
+investigate.write(pool, file);
+```
+
+两种方法都支持只传打印函数（仅打印最终报告），也可以传正整数间隔和打印函数。
+统计默认关闭。每次导入在初始化时选择普通、简单统计或详细统计路径。每个驱动窗口
+只选择一次最终校验逻辑。NONE 信任数组，BASIC 检查列数，STRICT 额外校验非空字段值。
+文件读取阶段的表头匹配和类型转换始终生效。
+
+- 按**通过校验并交给驱动的输出行数**定期打印。一行拆成十行计十次，提交不触发重复统计。
+  成功、失败或取消均在已知的清理步骤结束后打印最终报告。空文件导入失败、只有表头或刚好整除间隔
+  也会打印。最后一段无新增行时区间速度为 `na`。平均和区间速度使用驱动行数与实际经过时间。
+- JDBC 调用线程逐行同步调用打印函数。每次导入有独立的进程内任务编号。并发复用时打印函数须线程安全。
+  如需关联业务文件，可自行加安全标识 `line -> log.info("[{}] {}", importId, line)`。
+  默认省略文件路径、单元格内容、异常消息和凭据。打印函数抛错后仍尝试后续行，不改变事务结果，
+  不覆盖导入异常。慢日志可能降低吞吐或影响超时。原有 `progress` 和 `onReport` 行为保持不变。
+- 源行数在过滤前统计，输出行数在转换后统计，驱动行数在最终校验后统计。异步生产者可能领先，
+  周期快照存在时间差。`committedRows` 只累计已确认的本地提交。LOCAL 失败时可能已有部分窗口提交。
+  CALLER_MANAGED 由调用方决定事务结果。UNKNOWN 要先核对数据库再考虑重试。
+  NOT_STARTED 表示执行前构建输入失败。清理超时时应检查 `producerTerminated` 和 `resourceStage`。
+
+以下为最终报告节选，数字仅用于说明。简单模式只输出首行。
+
+```text
+rowbind task=7 report=final status=success outcome=LOCAL sourceRows=800000 outputRows=800000 driverRows=800000 committedRows=800000 elapsedMs=40000.000 avgRowsPerSec=20000.000 intervalRowsPerSec=20000.000
+rowbind task=7 batchRows=262144 timeoutSeconds=600 commitEveryRows=0 validation=BASIC async=rows capacity=256 queueUnit=rows blockRows=1 blockBytes=0 intervalRows=0
+rowbind task=7 jdbcInclusiveMs=37500.000 writes=1 commitMs=1400.000 commitAttempts=1 rollbackMs=0.000 jdbcCleanupInclusiveMs=32.000 inputCleanupInclusiveMs=0.100
+rowbind task=7 fullWaitMs=18500.000 fullEvents=7200 emptyWaitMs=15.000 emptyEvents=8 offerAttempts=800000 pollAttempts=800001 depthSamples=50000 meanDepth=239.200 sampledPeak=256
+rowbind task=7 assessment=consumer_jdbc_side confidence=medium evidence=full_wait_high_depth_high_jdbc_high action=check_sys.dm_exec_requests_and_sys.dm_os_waiting_tasks
+```
+
+**如何解读详细报告**
+
+- 总耗时从准备打开输入开始，到最终打印前结束。setup 包含打开游标、创建转换阶段及其中的提前读取。
+  自定义工厂的 open 覆盖整个工厂调用。已打开的游标不包含此前工作。header 包含表头前的行和映射编译。
+  JDBC 计时包含迭代取行、驱动处理和网络等待。清理可能包含回滚或等待生产线程退出。源关闭也可能发生在迭代结束时。
+  这些阶段有嵌套，异步阶段还会重叠，不能直接求和，也不能把 JDBC 耗时当作数据库执行时间。
+- `EstMs` 按每 64 次采样一次外推，分别统计物理数据行、输出取行、校验、快照和入队尝试的样本数。
+  `na` 表示没有可用样本。读取解码对应解析器，绑定包含类型投影、DTO 或原始行构造以及读取回调。
+  转换耗时从外层迭代中扣除嵌套的解析和绑定。周期性数据可能导致采样偏差。
+  队列深度每 16 次入队尝试抽样一次，单位为行或块，峰值也是采样值。入队耗时估算不含队满后的等待。
+  满队、空队等待从立即操作失败后开始，包含线程调度耗时。同一次等待的超时重试只算一个事件。
+- 诊断仅供排查。少于 1,024 条驱动行、耗时不足 100 毫秒、出现错误或样本不足时不下结论。
+  提交占总耗时一半以上时检查提交窗口和事务日志刷盘等待。反复等空队且队列较浅时检查读取和转换。
+  反复等满队、队列较深且 JDBC 耗时较长时检查消费端，结合 SQL Server 请求和等待 DMV 验证。
+  出现背压时对比不同容量和行队列、块队列。混合信号可与只计数的消费端对照。
+  单靠本地日志无法确定服务器 CPU、锁、内存授予或网络问题。

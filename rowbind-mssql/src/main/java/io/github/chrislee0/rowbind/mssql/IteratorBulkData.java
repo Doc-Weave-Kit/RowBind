@@ -19,7 +19,11 @@ public final class IteratorBulkData implements ISQLServerBulkData {
     private final BulkSchema schema;
     private final BulkColumn.TextBuffer[] buffers;
     private final long limit;
-    private final BulkValidation validation;
+    @FunctionalInterface
+    private interface Check { void validate(Object[] row, long number); }
+
+    private static final Check TRUST = (row,number) -> {};
+    private final Check check;
     private boolean positioned;
     private Object[] current;
     private long count;
@@ -57,8 +61,24 @@ public final class IteratorBulkData implements ISQLServerBulkData {
         if (maxOutputRows < 1) throw new IllegalArgumentException("Expected positive output limit");
         limit = maxOutputRows;
         this.schema = schema;
-        this.validation = Objects.requireNonNull(validation,"validation");
+        Objects.requireNonNull(validation,"validation");
         buffers = validation == BulkValidation.STRICT ? schema.buffers() : null;
+        ImportMetrics metrics = rows instanceof BulkInput ? ((BulkInput)rows).metrics : null;
+        Check selected;
+        switch (validation) {
+            case NONE: check = TRUST; return;
+            case BASIC: selected = schema::checkWidth; break;
+            case STRICT: selected = (row,number) -> {
+                schema.checkWidth(row,number);
+                schema.validateValues(row,number,buffers);
+            }; break;
+            default: throw new AssertionError(validation);
+        }
+        check = metrics == null ? selected : (row,number) -> {
+            long start = metrics.validation.start();
+            try { selected.validate(row,number); }
+            finally { metrics.validation.finish(start); }
+        };
     }
 
     @Override public Set<Integer> getColumnOrdinals() { return schema.ordinals; }
@@ -82,8 +102,7 @@ public final class IteratorBulkData implements ISQLServerBulkData {
         if (count == limit || !rows.hasNext()) return false;
         Object[] row = rows.next();
         try {
-            if (validation != BulkValidation.NONE) schema.checkWidth(row,count+1);
-            if (validation == BulkValidation.STRICT) schema.validateValues(row,count+1,buffers);
+            check.validate(row,count+1);
         } catch (IllegalArgumentException invalid) {
             throw rows instanceof BulkInput ? ((BulkInput)rows).diagnostic(invalid) : invalid;
         }

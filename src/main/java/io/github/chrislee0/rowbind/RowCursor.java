@@ -13,7 +13,7 @@ import java.util.function.Function;
  * EOF is repeatable. Early close or failure invalidates further iteration.
  */
 public final class RowCursor<T> implements Iterator<T>, AutoCloseable {
-    private final ScanSession<?> root;
+    final ScanSession<?> root;
     private final ScanSession<T> source;
     private final RowCursor<?> upstream;
     private final Iterator<T> stage;
@@ -27,7 +27,7 @@ public final class RowCursor<T> implements Iterator<T>, AutoCloseable {
         expands = false;
     }
 
-    private RowCursor(RowCursor<?> upstream, Iterator<T> stage, boolean expands) {
+    RowCursor(RowCursor<?> upstream, Iterator<T> stage, boolean expands) {
         this.expands = expands;
         this.upstream = upstream;
         this.root = upstream.root;

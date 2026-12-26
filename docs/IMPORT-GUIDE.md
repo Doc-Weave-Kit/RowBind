@@ -378,3 +378,68 @@ a server exception as proof of a single offending row.
 The producer snapshots byte arrays, supported dates and RowView. Nested arrays
 and unrecognized mutable objects are rejected. Transform them to scalar values
 before enqueue. Do not mutate retained objects from another thread during copy.
+
+### Import statistics and bottleneck diagnostics
+
+```java
+// Pick one immutable configuration. Only the last statistics setting applies.
+RowBindBulkCopy regular = writer.printSimpleStatistics(50_000, log::info);
+RowBindBulkCopy investigate = writer.printDetailedStatistics(log::info);
+investigate.write(pool, file);
+```
+
+Both methods accept either a printer alone (final only) or a positive interval and a printer.
+Statistics are off by default. The writer selects the plain, simple or detailed input once per
+execution. Each driver window selects its final validator once. NONE trusts arrays, BASIC checks
+width, STRICT also validates non-null values. Source conversion still runs in every mode.
+
+- Every N validated **driver rows** triggers a periodic report. A split emitting ten rows counts
+  ten times. A commit triggers no additional statistics. A final report follows cleanup on success,
+  failure or cancellation, even at an exact multiple or with no data. A zero-row final interval
+  has rate `na`. Average and interval rates use driver rows and elapsed wall time.
+- Each line is a separate synchronous call on the JDBC caller. The process-local task ID keeps
+  shared-writer logs separable. Use a thread-safe sink. To add a safe file label, use
+  `line -> log.info("[{}] {}", importId, line)`. RowBind omits paths, cell values, exception messages
+  and credentials. A throwing printer cannot change the transaction result or replace the import
+  exception. Later lines are still attempted. Slow printers can affect throughput and timeouts.
+  Existing `progress` and `onReport` callbacks retain their own behavior.
+- Source counts precede filtering, output counts follow transformation, driver counts follow
+  validation. Async counters can lead the driver and periodic snapshots are approximate.
+  `committedRows` counts confirmed local commits only. LOCAL can include earlier successful
+  windows after a failure. CALLER_MANAGED leaves completion to the caller. Reconcile UNKNOWN
+  before retrying. NOT_STARTED means input construction failed before execution. Check
+  `producerTerminated` and `resourceStage` when cleanup could not be confirmed.
+
+Example final report excerpt with illustrative values (simple mode prints just the first line).
+
+```text
+rowbind task=7 report=final status=success outcome=LOCAL sourceRows=800000 outputRows=800000 driverRows=800000 committedRows=800000 elapsedMs=40000.000 avgRowsPerSec=20000.000 intervalRowsPerSec=20000.000
+rowbind task=7 batchRows=262144 timeoutSeconds=600 commitEveryRows=0 validation=BASIC async=rows capacity=256 queueUnit=rows blockRows=1 blockBytes=0 intervalRows=0
+rowbind task=7 jdbcInclusiveMs=37500.000 writes=1 commitMs=1400.000 commitAttempts=1 rollbackMs=0.000 jdbcCleanupInclusiveMs=32.000 inputCleanupInclusiveMs=0.100
+rowbind task=7 fullWaitMs=18500.000 fullEvents=7200 emptyWaitMs=15.000 emptyEvents=8 offerAttempts=800000 pollAttempts=800001 depthSamples=50000 meanDepth=239.200 sampledPeak=256
+rowbind task=7 assessment=consumer_jdbc_side confidence=medium evidence=full_wait_high_depth_high_jdbc_high action=check_sys.dm_exec_requests_and_sys.dm_os_waiting_tasks
+```
+
+**Reading a detailed final report**
+
+- Elapsed time starts before opening the input and ends before final printing. Setup includes
+  cursor open and stage factories, including any eager consumption. Factory timing covers the
+  whole supplied factory. A pre-opened cursor excludes earlier work. Header includes preamble
+  and mapping compilation. JDBC includes iterator pulls, driver and network work. Cleanup can
+  include rollback or joining the producer. Source close can occur at EOF inside an iterator pull.
+  Timings nest and async stages overlap. Never sum them or interpret JDBC time as server CPU.
+- `EstMs` extrapolates one sample per 64 calls, with distinct counters for physical data records,
+  output pulls, validation, snapshots and enqueue attempts. `na` means unavailable. Read/decode
+  measures the parser. Binding includes typed projection or DTO/raw construction and reader
+  callbacks. Transform measures outer iterator work excluding nested parser/binding time.
+  Periodic workloads can bias samples. Queue depths are sampled before every 16th offer in rows
+  or blocks. The peak is sampled. Offer time excludes the timed retry after a full queue.
+  Full/empty waits include scheduling time after a failed immediate operation. Retries during
+  one continuous wait count as one event.
+- Treat conclusions as hypotheses. Fewer than 1,024 driver rows, under 100 ms, reported errors
+  or inadequate samples suppress diagnosis. Commit time at least half of elapsed suggests checking
+  commit windows and log flush waits. Repeated empty waits with low depth suggest profiling
+  reading and mapping. Full waits with high depth and long JDBC calls point to the consumer.
+  Inspect SQL Server request and wait DMVs independently. Compare queue sizes or row/block mode
+  for backpressure, and compare a counting sink for mixed results. No local metric identifies
+  server CPU, blocking, memory grants or a network fault.

@@ -8,7 +8,7 @@ import static io.github.chrislee0.rowbind.ReadReport.Reason;
 /** Checked I/O and source accounting shared by callbacks and the public cursor. */
 final class ScanSession<T> implements Closeable {
     final RowScan<T> scan;
-    private final RowSource source;
+    private RowSource source;
     private final long limit;
     private final Consumer<ReadReport> release;
     private ReadReport report;
@@ -19,6 +19,10 @@ final class ScanSession<T> implements Closeable {
         this.limit=limit;
         this.release=release;
     }
+    void profile(CursorTimings timings) {
+        if (source != null) source = timings.wrap(source);
+    }
+
     private Reason exhausted;
 
     boolean advance(boolean autoFinish) throws IOException {
@@ -40,7 +44,7 @@ final class ScanSession<T> implements Closeable {
                     return false;
                 }
                 scan.checkLength();
-                if (scan.end(row)) return true;
+                if (source.bind(scan,row)) return true;
             }
         } catch (XMLStreamException e) {
             IOException failure = new IOException("Invalid XML: "+e.getMessage(),e);

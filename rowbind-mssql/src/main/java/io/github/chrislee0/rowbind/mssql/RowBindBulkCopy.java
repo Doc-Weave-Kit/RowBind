@@ -115,6 +115,41 @@ public final class RowBindBulkCopy {
         return with(c -> { c.interval = every; c.progress = Objects.requireNonNull(listener); });
     }
 
+    /** Print every N driver rows and again after cleanup. Printer failures are isolated. */
+    public RowBindBulkCopy printSimpleStatistics(long interval, Consumer<String> printer) {
+        if (interval < 1) throw new IllegalArgumentException("Positive interval required");
+        return statistics(interval,printer,false);
+    }
+
+    /** Print one summary after cleanup, including on failure. */
+    public RowBindBulkCopy printSimpleStatistics(Consumer<String> printer) {
+        return statistics(0,printer,false);
+    }
+
+    /** As for simple statistics, with sampled timings and a final assessment. */
+    public RowBindBulkCopy printDetailedStatistics(long interval, Consumer<String> printer) {
+        if (interval < 1) throw new IllegalArgumentException("Positive interval required");
+        return statistics(interval,printer,true);
+    }
+
+    /** Print detailed final statistics only, one call per line on the JDBC caller. */
+    public RowBindBulkCopy printDetailedStatistics(Consumer<String> printer) {
+        return statistics(0,printer,true);
+    }
+
+    private RowBindBulkCopy statistics(long interval, Consumer<String> printer, boolean detailed) {
+        return with(c -> {
+            c.printer = Objects.requireNonNull(printer,"printer");
+            c.printInterval = interval;
+            c.detailed = detailed;
+        });
+    }
+
+    private ImportStatistics statistics() {
+        return config.printer == null ? null :
+                new ImportStatistics(config,batchSize,timeout,capacity,validation,commitEvery);
+    }
+
     public RowBindBulkCopy onReport(Consumer<ImportReport> listener) {
         return with(c -> c.report = Objects.requireNonNull(listener));
     }
@@ -247,12 +282,20 @@ public final class RowBindBulkCopy {
 
     /** Direct file import. Required headers default to destination names unless from() overrides them. */
     public long write(DataSource pool, Path file) throws IOException, SQLException {
-        return write(pool,RowBind.raw(file));
+        return write(pool,raw(file));
     }
 
     /** Direct file import into a caller-owned connection. */
     public long write(Connection connection, Path file) throws IOException, SQLException {
-        return write(connection,RowBind.raw(file));
+        return write(connection,raw(file));
+    }
+
+    private RowBind<RowView> raw(Path file) {
+        try { return RowBind.raw(file); }
+        catch (RuntimeException | Error failure) {
+            if (config.printer != null) statistics().finish(null,failure);
+            throw failure;
+        }
     }
 
     /** Use raw reader settings for sheet, header, limits, cancellation and text conversion. */
@@ -300,16 +343,38 @@ public final class RowBindBulkCopy {
     }
 
     RowCursor<Object[]> fileCursor(RowBind<RowView> reader) throws IOException {
-        return config.pipeline.file(reader,schema,config,capacity==0);
+        return config.pipeline.file(reader,schema,config,capacity==0,null);
     }
 
     BulkInput openFile(RowBind<RowView> reader) throws IOException {
-        requireColumns();
-        return start(() -> fileCursor(reader));
+        ImportStatistics stats = statistics();
+        try {
+            requireColumns();
+            if (stats == null) return start(() -> fileCursor(reader),null,null);
+            return start(() -> config.pipeline.file(reader,schema,config,capacity==0,stats.metrics),stats,null);
+        } catch (IOException | RuntimeException | Error failure) {
+            if (stats != null) stats.finish(null,failure);
+            throw failure;
+        }
     }
 
-    private BulkInput start(CursorFactory factory) throws IOException {
-        return capacity == 0 ? new BulkInput(factory.open(),config) : new BulkInput(capacity,factory,config,null);
+    private BulkInput start(CursorFactory factory, ImportStatistics stats, RowCursor<Object[]> owned) throws IOException {
+        if (stats != null && stats.metrics != null) {
+            CursorFactory original = factory;
+            factory = () -> {
+                long start = System.nanoTime();
+                try { return original.open(); }
+                finally { stats.metrics.setup = System.nanoTime()-start; }
+            };
+        }
+        if (stats == null)
+            return capacity == 0 ? new BulkInput(factory.open(),config,null)
+                    : new BulkInput(capacity,factory,config,owned,null);
+        if (stats.metrics == null)
+            return capacity == 0 ? new BulkInput.Reporting(factory.open(),config,stats)
+                    : new BulkInput.Reporting(capacity,factory,config,owned,stats);
+        return capacity == 0 ? new BulkInput.Detailed(factory.open(),config,stats)
+                : new BulkInput.Detailed(capacity,factory,config,owned,stats);
     }
 
     private void checkArrayInput() {
@@ -318,22 +383,48 @@ public final class RowBindBulkCopy {
     }
 
     BulkInput open(CursorFactory factory) throws IOException {
-        Objects.requireNonNull(factory,"factory");
-        checkArrayInput();
-        return start(() -> config.pipeline.arrays(factory.open(),config,capacity==0));
+        ImportStatistics stats = statistics();
+        try {
+            Objects.requireNonNull(factory,"factory");
+            checkArrayInput();
+            return start(() -> {
+                ImportMetrics m = stats == null ? null : stats.metrics;
+                if (m == null) return config.pipeline.arrays(factory.open(),config,capacity==0);
+                long start = System.nanoTime();
+                RowCursor<Object[]> cursor;
+                try { cursor = factory.open(); }
+                finally { m.open = System.nanoTime()-start; }
+                m.transformed = true;
+                m.scan.attach(cursor);
+                return config.pipeline.arrays(cursor,config,capacity==0);
+            },stats,null);
+        } catch (IOException | RuntimeException | Error failure) {
+            if (stats != null) stats.finish(null,failure);
+            throw failure;
+        }
     }
 
     private BulkInput take(RowCursor<Object[]> rows) {
         Objects.requireNonNull(rows,"rows");
+        ImportStatistics stats = statistics();
         try {
-            checkArrayInput();
-        } catch (IllegalStateException invalid) {
-            try { rows.close(); }
-            catch (RuntimeException | Error cleanup) { if (cleanup != invalid) invalid.addSuppressed(cleanup); }
-            throw invalid;
+            try { checkArrayInput(); }
+            catch (IllegalStateException invalid) {
+                try { rows.close(); }
+                catch (RuntimeException | Error cleanup) { if (cleanup != invalid) invalid.addSuppressed(cleanup); }
+                throw invalid;
+            }
+            if (stats != null && stats.metrics != null) {
+                stats.metrics.transformed = true;
+                stats.metrics.scan.attach(rows);
+            }
+            return start(() -> config.pipeline.arrays(rows,config,capacity==0),stats,rows);
+        } catch (IOException impossible) {
+            throw new AssertionError(impossible);
+        } catch (RuntimeException | Error failure) {
+            if (stats != null) stats.finish(null,failure);
+            throw failure;
         }
-        return capacity == 0 ? new BulkInput(config.pipeline.arrays(rows,config,true),config)
-                : new BulkInput(capacity,() -> config.pipeline.arrays(rows,config,false),config,rows);
     }
 
     long write(DataSource pool, RowCursor<Object[]> rows, Sender sender) throws SQLException {
@@ -354,7 +445,7 @@ public final class RowBindBulkCopy {
                     if (commitEvery != 0) throw new IllegalStateException("commitEvery requires a DataSource");
                     if (!input.hasNext()) return 0;
                     IteratorBulkData data = new IteratorBulkData(input,schema,Long.MAX_VALUE,validation);
-                    sender.send(borrowed,data);
+                    send(sender,borrowed,data,input.metrics);
                     if (input.hasNext()) throw new SQLException("Bulk copy stopped before EOF");
                     return data.rowsRead();
                 }
@@ -369,7 +460,7 @@ public final class RowBindBulkCopy {
                         boolean more;
                         do {
                             IteratorBulkData data = new IteratorBulkData(input,schema,window,validation);
-                            sender.send(connection,data);
+                            send(sender,connection,data,input.metrics);
                             long count = data.rowsRead();
                             if (count == 0) throw new SQLException("Bulk copy did not consume a pending row");
                             // Preserve synchronous commit windows without reading ahead.
@@ -378,7 +469,13 @@ public final class RowBindBulkCopy {
                             if (count < window && more)
                                 throw new SQLException("Bulk copy stopped before the end of its window");
                             input.beginCommit();
-                            connection.commit();
+                            if (input.metrics == null) connection.commit();
+                            else {
+                                input.metrics.commits++;
+                                long start = System.nanoTime();
+                                try { connection.commit(); }
+                                finally { input.metrics.commit += System.nanoTime()-start; }
+                            }
                             input.committed += count;
                             input.outcome = ImportReport.Outcome.LOCAL;
                             input.progress();
@@ -399,6 +496,7 @@ public final class RowBindBulkCopy {
             error = failure;
             throw failure;
         } finally {
+            if (rows.stats != null) rows.stats.finish(rows,error);
             if (config.report != null) {
                 try { config.report.accept(new ImportReport(rows,error)); }
                 catch (RuntimeException | Error observer) {
@@ -407,6 +505,15 @@ public final class RowBindBulkCopy {
                 }
             }
         }
+    }
+
+    private static void send(Sender sender, Connection connection, IteratorBulkData data, ImportMetrics metrics)
+            throws SQLException {
+        if (metrics == null) { sender.send(connection,data); return; }
+        metrics.writes++;
+        long start = System.nanoTime();
+        try { sender.send(connection,data); }
+        finally { metrics.jdbc += System.nanoTime()-start; }
     }
 
     SQLServerBulkCopyOptions options() throws SQLException {
