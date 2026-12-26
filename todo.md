@@ -4,7 +4,6 @@
 
 ### Typed binding on the shared RowBuffer
 
-  - [ ] CSV integration after Excel performance work: reuse the typed buffer and common numeric parsers directly on character slices; preserve overflow, malformed input, quoting, cross-buffer fields and textual representations, with fallback for converters.
   - [ ] Validate incrementally: retain Java 8 and zero core dependencies; test DTO, raw RowView and direct Bulk Copy projection, mixed types, multiple target mappings, formulas, converters and boundary values. Benchmark date-heavy, numeric-heavy, text-heavy, narrow and wide workbooks before/after, including allocation, GC and throughput. No performance claims without measurements.
 - [ ] Excel unmapped strings: avoid unnecessary shared-string retrieval, decoding and allocation where possible while preserving index validation, formula checks, nonempty-row semantics and resource limits.
 - [ ] Excel large text: profile and reduce buffer expansion, redundant copying and rich-text concatenation; bound retained scratch capacity after unusually large fields.

@@ -47,6 +47,7 @@ public final class RowBindTest {
             eq(RowBuffer.EMPTY,buffer.tag(1));
             buffer.set(1,"");
             eq(RowBuffer.TEXT,buffer.tag(1));
+            csvSlices(csv);
             csvRecords(csv);
             projection(csv);
             mappings(csv);
@@ -782,6 +783,29 @@ public final class RowBindTest {
         Short boxedShort;
         byte tiny;
         Byte boxedByte;
+    }
+
+    private static void csvSlices(Path csv) throws Exception {
+        String pad = new String(new char[32753]).replace('\0','z');
+        write(csv,"text,id\n"+pad+",\"-9223372036854775808\"\nx,+3\nx,2e2\nx,\"0002\"\nx,9223372036854775807");
+        List<Base> rows = RowBind.read(csv,Base.class).readAll();
+        int i=0;
+        for (long n : new long[]{Long.MIN_VALUE,3,200,2,Long.MAX_VALUE}) eq(n,rows.get(i++).id);
+        write(csv,"id\n-0\n1.25\n3.2E+3\n-12.345678901234567\n");
+        List<Floating> numbers = RowBind.read(csv,Floating.class).readAll();
+        eq(-0.0,numbers.get(0).id);
+        eq(1.25,numbers.get(1).id);
+        eq(3200d,numbers.get(2).id);
+        eq(-12.345678901234567,numbers.get(3).id);
+        write(csv,"id\n1\n0\ntrue\nfalse\n");
+        try (RowCursor<Object[]> c = RowBind.raw(csv).reusingCursor(new ProjectedColumn("id",Boolean.class))) {
+            for (boolean b : new boolean[]{true,false,true,false}) eq(b,c.next()[0]);
+        }
+        write(csv,"id\n9223372036854775808\n12a\n\"1\"\"3\"\n-9223372036854775809\n");
+        RowBind<Base> r = RowBind.read(csv,Base.class).errorPolicy(RowBind.ErrorPolicy.COLLECT);
+        eq(0,r.readAll().size());
+        eq("1\"3",r.report().samples.get(2).raw);
+        eq(4L,r.report().errors);
     }
 
     private static void nativeXml(Path file) throws Exception {

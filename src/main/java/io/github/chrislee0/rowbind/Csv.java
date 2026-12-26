@@ -11,7 +11,8 @@ final class Csv implements RowSource {
     private enum State { START, TEXT, QUOTED, AFTER_QUOTE }
 
     private final RowScan<?> sink;
-    private final StringBuilder field = new StringBuilder();
+    private StringBuilder field = new StringBuilder();
+    private final char[] scalar = new char[64];
     private State state = State.START;
     private long record = 1;
     private int column;
@@ -55,8 +56,9 @@ final class Csv implements RowSource {
                         if (i < n && buffer[i] != '"' && state == State.START) {
                             // Common case: a complete unquoted field, no intermediate copy.
                             count(i-start);
-                            if (sink.wants(column)) sink.put(column, new String(buffer, start, i - start));
-                            else sink.markNonempty();
+                            if (!sink.wants(column)) sink.markNonempty();
+                            else if (!sink.slice(column,buffer,start,i-start))
+                                sink.put(column,new String(buffer,start,i-start));
                             if (delimiter(buffer[i++])) return record++;
                             continue;
                         }
@@ -113,8 +115,13 @@ final class Csv implements RowSource {
     }
 
     private void finishField() throws IOException {
-        if (sink.wants(column)) sink.put(column, field.toString());
-        field.setLength(0);
+        if (sink.wants(column)) {
+            boolean candidate = field.length() > 0 && field.length() <= scalar.length && sink.mode(column) > RowBuffer.TEXT;
+            if (candidate) field.getChars(0,field.length(),scalar,0);
+            if (!candidate || !sink.slice(column,scalar,0,field.length())) sink.put(column,field.toString());
+        }
+        if (field.capacity() > 65536) field = new StringBuilder();
+        else field.setLength(0);
     }
 
     private boolean delimiter(char c) throws IOException {
