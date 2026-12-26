@@ -4,6 +4,10 @@
 
 - [ ] Run the [opt-in SQL Server suite](rowbind-mssql/README.md#verification) and verify Liberty pool and transaction behavior. Record actual waits, cancellation, throughput and CCI states. No test server configured.
 
+## P1 — Date type compatibility
+
+- [ ] Support `java.util.Date` as a mapped DTO field and typed projection for CSV, XLSX and XLSB. Reuse existing date parsing, custom formats, converters and Excel epoch handling. Define configurable time-zone semantics for timezone-less input, document the default and daylight-saving behavior, preserve millisecond precision, and avoid sharing mutable Date instances. Add regression tests and update API documentation.
+
 ## P1 — Performance
 
 - [ ] CSV: parse numeric values directly from character buffer slices without intermediate Strings where possible. Preserve overflow, malformed-input, quoting and cross-buffer behavior; fall back to text for custom converters.
