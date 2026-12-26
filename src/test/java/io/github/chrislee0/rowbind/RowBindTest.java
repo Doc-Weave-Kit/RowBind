@@ -67,6 +67,7 @@ public final class RowBindTest {
             transforms(csv,xlsx,xlsb);
             checkpointCounts(csv,xlsx,xlsb);
             saveBatches(csv,xlsx,xlsb);
+            selection(csv,xlsx,xlsb);
             arrayProjection(csv,xlsx,xlsb);
             legacyDates(csv,xlsx,xlsb);
             emptyInputs(csv,xlsx,xlsb);
@@ -172,6 +173,53 @@ public final class RowBindTest {
         }
         eq(LocalDateTime.of(1900,3,2,0,0),time.decode("61.9999999999",true,false));
         eq(LocalDateTime.of(1904,1,1,0,0),time.decode("0",true,true));
+    }
+
+    static class ParentFields { String name = "initial"; }
+    static class Selected extends ParentFields {
+        int id = -1;
+        final int fixed = 7;
+        static int shared;
+    }
+
+    private static void selection(Path csv, Path xlsx, Path xlsb) throws Exception {
+        write(csv,"Name,ID\n名字-1,1\n名字-2,2\n");
+        Fixtures.workbook(xlsx,3,false);
+        BinaryFixtures.workbook(xlsb,3,false);
+        for (Path file : Arrays.asList(csv,xlsx,xlsb)) {
+            RowBind<Selected> r = RowBind.read(file,Selected.class).map("id","missing","ID");
+            eq("名字-1",r.read(1).get(0).name);
+            Selected item = r.autoMapping(false).read(1).get(0);
+            eq(1,item.id);
+            eq("initial",item.name);
+            eq("名字-1",r.autoMapping(true).read(1).get(0).name);
+            r.map(RowBind.field("name").convert(v -> { throw new AssertionError(); }));
+            eq("initial",r.autoMapping(false).read(1).get(0).name);
+            r.map(RowBind.field("name").format("yyyy-MM-dd"));
+            eq("initial",r.read(1).get(0).name);
+            r.map(RowBind.field("name").from("NAME").convert(v -> v+"!"));
+            eq("名字-1!",r.read(1).get(0).name);
+            expect(IllegalArgumentException.class,() -> r.ignore("name","unknown"),"Unknown writable");
+            eq("名字-1!",r.read(1).get(0).name);
+            for (String bad : Arrays.asList("shared","fixed","Name"))
+                expect(IllegalArgumentException.class,() -> r.ignore(bad),"Unknown writable");
+            eq("initial",r.ignore("name","name").read(1).get(0).name);
+            r.map("name","absent").autoMapping(true);
+            eq("initial",r.read(1).get(0).name);
+            eq("initial",r.template().apply(file).read(1).get(0).name);
+            expect(IllegalArgumentException.class,() -> r.ignore("id").read(1),"No matching");
+            expect(IllegalArgumentException.class,() -> RowBind.read(file,Selected.class).autoMapping(false).read(1),"No matching");
+            expect(IllegalArgumentException.class,() -> RowBind.read(file,Selected.class)
+                    .autoMapping(false).map("id","absent").read(1),"No header");
+            eq(-1,RowBind.read(file,Selected.class).ignore("id").read(1).get(0).id);
+            eq("initial",RowBind.read(file,Selected.class).ignore("name").globalConverter((v,h) -> {
+                if (h.equalsIgnoreCase("Name")) throw new AssertionError();
+                return v;
+            }).read(1).get(0).name);
+            expect(IllegalStateException.class,() -> RowBind.raw(file).ignore("id"),"requires DTO");
+            expect(IllegalStateException.class,() -> RowBind.arrays(file,new ProjectedColumn("id",Long.class))
+                    .autoMapping(false),"requires DTO");
+        }
     }
 
     private static void arrayProjection(Path csv, Path xlsx, Path xlsb) throws Exception {

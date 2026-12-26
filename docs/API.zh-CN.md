@@ -78,6 +78,10 @@ try (RowCursor<Object[]> rows = RowBind.read(path, RecordSplitIterator.SourceRec
 
 ## 映射与错误
 
+使用 `RowBind.read(file, Item.class).autoMapping(false).map("id","ID")` 只读取 id。需要转换时写 `.map(RowBind.field("name").from("Name").convert(String::trim))`。仅指定转换器或日期格式不会选中字段。切回 `autoMapping(true)` 后恢复按字段名自动匹配。
+
+`ignore("name")` 的优先级最高，即使之后显式映射该字段也会跳过。可重复调用。请按大小写填写 Java 字段名，支持继承字段，未知、静态或 final 字段会报错。被排除字段保留初始值，跳过转换。文件级公式和共享字符串检查仍然有效。已选的显式字段缺少表头或没有任何字段命中时会报错。两个设置均只用于 DTO，会随模板一起复制。
+
 `normalizeUnicode(java.text.Normalizer.Form.NFKC)` 可在处理空白和大小写前统一表头和别名。重复匹配默认报错。别名按声明顺序匹配，字段转换器替代全局转换器，日期解析在文本转换之后。表头或映射变更时重新编译最近一次绑定计划。
 
 | ErrorPolicy | 转换失败时的处理 |

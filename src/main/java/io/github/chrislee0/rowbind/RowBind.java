@@ -287,10 +287,24 @@ public final class RowBind<T> {
         return FixedDates.format(pattern);
     }
 
+    /** DTOs only. Disable implicit field matches to select only map(field, headers) or field.from(...). */
+    public synchronized RowBind<T> autoMapping(boolean enabled) {
+        mutable();
+        mapping.autoMapping(enabled);
+        return this;
+    }
+
+    /** Exclude writable DTO fields by Java name. Exclusion always wins over map. */
+    public synchronized RowBind<T> ignore(String... fields) {
+        mutable();
+        mapping.ignore(fields);
+        return this;
+    }
+
     /** Match ordered, required headers. */
     public synchronized RowBind<T> map(String field, String... headers) {
         mutable();
-        mapping.add(field, null, false, headers, null, null);
+        mapping.add(field, null, false, headers, null, null, true);
         return this;
     }
 
@@ -302,13 +316,13 @@ public final class RowBind<T> {
         private Duplicate duplicate;
         private DateTimeFormatter format;
         private Function<String,String> converter;
-        private boolean prefix;
+        private boolean prefix, explicit;
 
         private FieldSpec(String name) {
             this.name = Objects.requireNonNull(name);
             aliases = new String[]{name};
         }
-        public FieldSpec from(String... names) { aliases = names.clone(); return this; }
+        public FieldSpec from(String... names) { aliases = names.clone(); explicit = true; return this; }
         public FieldSpec prefix() { prefix = true; return this; }
         public FieldSpec duplicates(Duplicate policy) { duplicate = Objects.requireNonNull(policy); return this; }
         public FieldSpec format(String pattern) { return format(dateFormat(pattern)); }
@@ -318,7 +332,7 @@ public final class RowBind<T> {
 
     public synchronized RowBind<T> map(FieldSpec field) {
         mutable();
-        mapping.add(field.name,field.duplicate,field.prefix,field.aliases,field.format,field.converter);
+        mapping.add(field.name,field.duplicate,field.prefix,field.aliases,field.format,field.converter,field.explicit);
         return this;
     }
 

@@ -121,6 +121,8 @@ Indices start at zero in workbook order, including hidden worksheets and skippin
 
 ## Mapping rules
 
+- `autoMapping(false).map("id","ID")` binds only explicitly selected fields. The default is `autoMapping(true)`. A field spec needs `.from(...)` in explicit-only mode.
+- `ignore("name","department")` wins over implicit and explicit matches in any order. Excluded fields keep their initial values. These controls apply only to DTOs.
 - Writable instance fields, including inherited and private fields, match by Java field name by default. Static, final and synthetic fields are skipped. Reflective access must be permitted. Setters are not called.
 - `map("id", "Employee ID", "ID")` replaces the default for `id`. The first alias present wins, even if another alias is farther left. Empty cells never trigger a per-row fallback. Explicit mappings are required. Unmatched implicit fields retain their defaults. A header with no matches is an error.
 - Matching is case-insensitive by default. `caseSensitive(true)` enables exact case. `ignoreWhitespace(true)` removes whitespace, including spaces, tabs and line breaks, from both headers and aliases. Data strings are unchanged.

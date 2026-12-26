@@ -78,6 +78,10 @@ try (RowCursor<Object[]> rows = RowBind.read(path, RecordSplitIterator.SourceRec
 
 ## Binding and policies
 
+Use `RowBind.read(file, Item.class).autoMapping(false).map("id","ID")` to select only id. For a converter, use `.map(RowBind.field("name").from("Name").convert(String::trim))`. Conversion or formatting alone does not select a field. Switching back to `autoMapping(true)` restores implicit matches.
+
+`ignore("name")` always wins, including over later explicit mappings. Repetitions are harmless. Use exact Java field names, including inherited fields. Unknown, static or final fields are rejected. Excluded fields keep their initializers and skip conversion. File-level formula and shared-string checks still run. Missing selected explicit headers or no matches fail. These settings are DTO-only and are copied into reader templates.
+
 A cursor owns a single typed row buffer. Header compilation combines source-column requirements. Compatible XLSB numbers, booleans, dates and formula caches bind directly. XLSX and CSV numeric input can use character slices. Custom text converters, lexical consumers, uncertain floating-point conversions, exact decimals and boundary cases retain the text path. Native XLSB floating-point targets preserve negative zero. Negative Excel serials are supported. Fractional days round to milliseconds including rollover. Day 60 is rejected in the 1900 epoch. Raw RowView retains source kinds and text. `ReadReport.tempBytes` measures peak logical spill bytes including pending writes. See [measured filesystem allocation](../benchmarks/README.md).
 
 `normalizeUnicode(java.text.Normalizer.Form.NFKC)` optionally normalizes headers and aliases before whitespace removal and case folding. Default duplicate policy rejects ambiguous matches. Ordered aliases, field-over-global conversion and converter-before-date behavior are unchanged. The last binding plan is cached until the header or mapping changes.

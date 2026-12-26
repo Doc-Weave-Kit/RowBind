@@ -9,6 +9,8 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -50,13 +52,19 @@ final class Mapping<T> {
 
     private static final class Rule {
         final Duplicate policy;
-        final boolean prefix;
+        final boolean prefix, explicit;
         final String[] aliases;
         final DateTimeFormatter format;
         final Function<String, String> converter;
 
         Rule(Duplicate policy, boolean prefix, String[] aliases, DateTimeFormatter format,
              Function<String, String> converter) {
+            this(policy, prefix, aliases, format, converter, false);
+        }
+
+        Rule(Duplicate policy, boolean prefix, String[] aliases, DateTimeFormatter format,
+             Function<String, String> converter, boolean explicit) {
+            this.explicit = explicit;
             this.policy = policy;
             this.prefix = prefix;
             this.aliases = aliases.clone();
@@ -70,6 +78,8 @@ final class Mapping<T> {
     // Retain only the last layout. A workbook may have many unrelated worksheets.
     private List<String> lastHeader;
     private Plan<T> lastPlan;
+    private boolean automatic = true;
+    private final Set<String> ignored = new HashSet<>();
     private boolean caseSensitive;
     private boolean ignoreWhitespace;
     private ZoneId zone = ZoneId.systemDefault();
@@ -88,6 +98,8 @@ final class Mapping<T> {
     Mapping(Mapping<T> source) {
         model = source.model;
         rules.putAll(source.rules);
+        automatic = source.automatic;
+        ignored.addAll(source.ignored);
         zone = source.zone;
         caseSensitive = source.caseSensitive;
         ignoreWhitespace = source.ignoreWhitespace;
@@ -122,8 +134,24 @@ final class Mapping<T> {
         lastPlan = null;
     }
 
+    void autoMapping(boolean enabled) {
+        if (model == null) throw new IllegalStateException("autoMapping requires DTO binding");
+        automatic = enabled;
+        lastPlan = null;
+    }
+
+    void ignore(String[] fields) {
+        if (model == null) throw new IllegalStateException("ignore requires DTO binding");
+        if (fields == null) throw new IllegalArgumentException("Missing field names");
+        for (String field : fields) {
+            if (!model.fields.containsKey(field)) throw new IllegalArgumentException("Unknown writable field: " + field);
+        }
+        ignored.addAll(Arrays.asList(fields));
+        lastPlan = null;
+    }
+
     void add(String field, Duplicate policy, boolean startsWith, String[] aliases,
-             DateTimeFormatter format, Function<String, String> converter) {
+             DateTimeFormatter format, Function<String, String> converter, boolean explicit) {
         if (model == null) throw new IllegalStateException("Cannot map raw rows");
         if (!model.fields.containsKey(field)) throw new IllegalArgumentException("Unknown writable field: " + field);
         if (aliases.length == 0 && (format != null || converter != null)) aliases = new String[]{field};
@@ -131,7 +159,7 @@ final class Mapping<T> {
         for (String alias : aliases) {
             if (alias == null || alias.isEmpty()) throw new IllegalArgumentException("Empty alias for " + field);
         }
-        rules.put(field, new Rule(policy, startsWith, aliases, format, converter));
+        rules.put(field, new Rule(policy, startsWith, aliases, format, converter, explicit));
         lastPlan = null;
     }
 
@@ -169,7 +197,9 @@ final class Mapping<T> {
         int width = 1;
         for (Field field : model.fields.values()) {
             String key = field.getName();
+            if (ignored.contains(key)) continue;
             Rule rule = rules.get(key);
+            if (!automatic && (rule == null || !rule.explicit)) continue;
             if (rule == null) rule = new Rule(null, false, new String[]{key}, null, null);
             int index = find(names, rule);
             if (index >= 0) {
