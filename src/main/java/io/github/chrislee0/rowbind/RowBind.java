@@ -444,11 +444,20 @@ public final class RowBind<T> {
      * this cursor. Consume or clone it before the next hasNext/next, including in transforms.
      */
     public RowCursor<Object[]> reusingCursor(ProjectedColumn... columns) throws IOException {
+        return projectedCursor(false,columns);
+    }
+
+    /** Project on this raw reader with an independent array per row. Custom values are shallow. */
+    public RowCursor<Object[]> projectedCursor(ProjectedColumn... columns) throws IOException {
+        return projectedCursor(true,columns);
+    }
+
+    private RowCursor<Object[]> projectedCursor(boolean owned, ProjectedColumn[] columns) throws IOException {
         if (!raw) throw new IllegalStateException("A projected cursor requires RowBind.raw");
         ProjectedColumn[] fields = columns.clone();
         if (fields.length == 0) throw new IllegalArgumentException("Missing projected columns");
         for (ProjectedColumn field : fields) Objects.requireNonNull(field,"projected column");
-        return new RowCursor<>(open(limit,header -> mapping.project(header,fields)));
+        return new RowCursor<>(open(limit,header -> mapping.project(header,fields,owned)));
     }
 
     @SuppressWarnings("unchecked")

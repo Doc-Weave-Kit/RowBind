@@ -252,6 +252,28 @@ long written = items.write(pool, RowBind.read(file, RecordSplitIterator.SourceRe
 
 One factory call creates a single iterator per scan. The example computes shared values once per source and emits one ID at a time without a child list. A commit window can divide the IDs of one input, so the source count alone cannot resume a partially committed load.
 
+### 2.4 Edit or split after projection
+
+For one-to-one edits use `copy.mapMapped(row -> { row[39] = "/default"; return row; }).write(conn, file)` on the 40-column layout below. Use `transformMapped` for filtering and splitting. Both run alias matching, typed decoding, constants, defaults and computed columns first. The array follows `columns(...)` declaration order. Computed values are not recalculated after edits. The selected validation applies to final outputs. The existing `map` and `transform` still consume raw RowView values.
+
+The first 38 columns are id and c1 through c37. Details and Path occupy the last two positions. Only the first 39 headers are needed. Copy [DetailsSplitIterator](../rowbind-mssql/src/test/java/io/github/chrislee0/rowbind/mssql/DetailsSplitIterator.java) from the test sources and adjust its package. Two lines in Details, `a|/1` and `b|/2`, produce two rows with separate Details and Path values. Null or empty Details emits no rows. Malformed entries fail.
+
+```java
+BulkColumn[] columns = new BulkColumn[40];
+columns[0] = integer("id").from("Record ID", "ID");
+for (int i = 1; i < 38; i++) columns[i] = nvarchar("c" + i, 100);
+columns[38] = nvarcharMax("Details");
+columns[39] = nvarcharMax("Path").constant(null);
+
+RowBindBulkCopy copy = RowBindBulkCopy.into("dbo.ImportItems")
+        .columns(columns).validation(BulkValidation.STRICT);
+long count = copy.transformMapped(DetailsSplitIterator::new).write(pool, file);
+```
+
+The factory runs once per scan. Either a DataSource or an existing Connection works with a Path or a configured `RowBind.raw(file)`. In async mode the producer transforms rows and snapshots them again at handoff. Counts and commit windows refer to outputs. Source counts include lookahead.
+
+Each projected input owns its array. Binary, date and timestamp values are isolated across inputs. Emit a distinct array per output. The example streams entries, using `row.clone()` for earlier outputs and transferring the original array for the last one. A shallow clone shares mutable elements. Copy any such elements before editing them separately. Never mutate an output after handoff. Ordinary direct imports still reuse one array.
+
 ### Driver calls and caching
 
 | Method | Work |

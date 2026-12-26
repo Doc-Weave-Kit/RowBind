@@ -42,6 +42,7 @@ class Import {
 ### Direct projection and validation
 
 - `RowBindBulkCopy.into(table).columns(bigint("id").from("Record ID")).write(pool, file)` takes a Path or configured `RowBind.raw(file)` and also accepts a caller-owned Connection. Required headers default to destination names. `from` has no effect on caller-produced arrays.
+- `RowBind.raw(file).projectedCursor(columns)` produces independent arrays with shallow custom values. Bulk Copy offers `mapMapped` for projected edits and `transformMapped` for lazy expansion. Both receive owned arrays in destination order and isolate supported mutable JDBC values.
 - `RowBind.raw(file).reusingCursor(new ProjectedColumn("ID", Long.class))` returns a `RowCursor<Object[]>` with a single array per cursor. Even the next `hasNext` may overwrite it. Call `clone()` before retaining, queuing or buffering it. DTOs, raw snapshots and callback lists keep their existing ownership.
 - Default `BASIC` checks non-null arrays and width. `NONE` skips structure and value checks. `STRICT` adds type, encoding, size and precision checks. File parsing, formula checks, schema declaration checks and conversion stay active. Maps share source checks. Each arbitrary transform checks cancellation before emitting an output.
 

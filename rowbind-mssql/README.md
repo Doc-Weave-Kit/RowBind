@@ -18,7 +18,9 @@ A dedicated local DataSource defaults to one transaction for the file. Chain `.c
 
 Pass `RowBind.raw(file).sheet("Import")` instead of the Path to configure reading. Direct imports require each named header, defaulting to the destination name. Direct varbinary reads standard Base64. One array per cursor is reused across driver batches and commit windows. Inspection of SQLServerBulkCopy.writeBatchData in 12.8.1, 13.2.1 and 13.6.2 (jre8) found local array access and synchronous column consumption before the next advance. Retest this assumption when upgrading drivers. A live direct round trip is included in the optional suite.
 
-For custom calculations use `copy.write(pool, reader, mapper)` or pass `reader.cursor().map(mapper)`. For filtering and expansion pass `reader.cursor().transform(factory)`. Only direct projection uses `from`. Callers producing arrays should return fresh arrays.
+For custom calculations use `copy.write(pool, reader, mapper)` or pass `reader.cursor().map(mapper)`. For filtering and expansion pass `reader.cursor().transform(factory)`. To apply `from`, typed defaults and computed columns first, use `copy.mapMapped(fn).write(pool, file)` or `copy.transformMapped(factory).write(conn, reader)`. These callbacks receive owned arrays in destination order. See the [40-column split example](../docs/IMPORT-GUIDE.md#24-edit-or-split-after-projection).
+
+Numeric constants and defaults are converted once. For example, `tinyint("dataType").constant(0)` accepts an integer literal. Custom output arrays still require Short for tinyint. JDBC wrappers are resolved only for Bulk Copy. See [connection ownership](../docs/CONTAINERS.md).
 
 ### Bounded imports
 

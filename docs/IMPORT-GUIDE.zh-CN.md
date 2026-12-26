@@ -252,6 +252,28 @@ long written = items.write(pool, RowBind.read(file, RecordSplitIterator.SourceRe
 
 工厂每次扫描只创建一个迭代器。示例对每条源记录计算一次公共值，按 ID 逐个输出，无需逐行构建子列表。提交窗口可切在同一条记录的两个 ID 之间。源行计数不能直接用于恢复已提交的输出位置。
 
+### 2.4 映射后修改与拆行
+
+已有列配置时，`copy.mapMapped(row -> { row[39] = "/default"; return row; }).write(conn, file)` 可以原地修改第 40 列。需要过滤或拆行时使用 `transformMapped`。这两种写法先按 `columns(...)` 声明顺序处理来源别名、类型、常量、默认值和计算列，再调用转换，最后按配置校验输出数组。修改字段后不会重算计算列。原有 `map` 和 `transform` 仍然接收原始 RowView。
+
+下例的前 38 列为 id、c1 至 c37，最后两列是 Details 和 Path。来源只需提供前 39 列。将测试源码中的 [DetailsSplitIterator](../rowbind-mssql/src/test/java/io/github/chrislee0/rowbind/mssql/DetailsSplitIterator.java) 复制到应用并调整包名。示例把 Details 中用换行分隔的 `a|/1` 和 `b|/2` 拆成两行，分别写入 Details 和 Path。Details 为空时跳过该行，格式错误时抛异常。
+
+```java
+BulkColumn[] columns = new BulkColumn[40];
+columns[0] = integer("id").from("Record ID", "ID");
+for (int i = 1; i < 38; i++) columns[i] = nvarchar("c" + i, 100);
+columns[38] = nvarcharMax("Details");
+columns[39] = nvarcharMax("Path").constant(null);
+
+RowBindBulkCopy copy = RowBindBulkCopy.into("dbo.ImportItems")
+        .columns(columns).validation(BulkValidation.STRICT);
+long count = copy.transformMapped(DetailsSplitIterator::new).write(pool, file);
+```
+
+同一个工厂每次扫描只调用一次。可把 `pool` 换成已有事务的 Connection，把 `file` 换成已配置的 `RowBind.raw(file)`。异步模式在生产线程完成转换，入队时另做快照。返回值和提交窗口按输出行计算，提前读取的行计入源行数。
+
+每条映射输入有独立数组，二进制、日期和时间戳与后续输入隔离。每个输出必须拥有独立数组。示例逐条产生结果，前几条用 `row.clone()`，最后一条直接交出原数组。浅拷贝会共享数组内的可变对象，若要分别修改它们，请先复制相应值。交出后不要再修改输出。普通直接导入仍复用单个数组。
+
 ### 驱动调用和缓存
 
 | 方法 | 处理 |

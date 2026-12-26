@@ -330,10 +330,6 @@ final class Mapping<T> {
         abstract T bind(long row, RowBuffer buffer, boolean excel, boolean date1904, RowScan<?> scan);
     }
 
-    Plan<Object[]> project(List<String> header, ProjectedColumn[] fields) {
-        return project(header,fields,false);
-    }
-
     Plan<Object[]> project(List<String> header, ProjectedColumn[] fields, boolean owned) {
         List<String> names = normalized(header);
         int[] slots = new int[header.size()];
@@ -351,8 +347,7 @@ final class Mapping<T> {
     }
 
     private static final class ArrayPlan extends Plan<Object[]> {
-        private final Object[] output;
-        private final boolean owned;
+        private final Object[] reusable;
         private final int[] indices, inputs;
         private final ProjectedColumn[] fields;
         private final Function<String,String>[] converters;
@@ -366,7 +361,6 @@ final class Mapping<T> {
         ArrayPlan(int[] slots, int width, int[] indices, ProjectedColumn[] fields, List<String> header,
                   BiFunction<String,String,String> converter,ZoneId zone,boolean owned) {
             super(slots,width,zone);
-            this.owned = owned;
             this.indices = indices;
             this.fields = fields;
             converters = new Function[fields.length];
@@ -375,7 +369,7 @@ final class Mapping<T> {
             int[] virtual = new int[fields.length];
             int size = 0;
             boolean direct = width >= 256 && width == fields.length+1;
-            output = new Object[fields.length];
+            reusable = owned ? null : new Object[fields.length];
             inputs = new int[fields.length];
             for (int i = 0; i < fields.length; i++) {
                 if (indices[i] < 0) { virtual[size++] = i; continue; }
@@ -397,8 +391,9 @@ final class Mapping<T> {
 
         @Override Object[] bind(long row, RowBuffer buffer, boolean excel, boolean date1904,
                                 RowScan<?> scan) {
+            Object[] output = reusable == null ? new Object[fields.length] : reusable;
             int[] present = sparse ? buffer.sparseSlots() : null;
-            if (present != null) Arrays.fill(output,null);
+            if (present != null && reusable != null) Arrays.fill(output,null);
             for (int pos=0; pos<fields.length; pos++) {
                 int i = present == null ? pos : present[pos]-1;
                 if (i<0) break;
@@ -434,7 +429,7 @@ final class Mapping<T> {
                         return null;
                 }
             }
-            return owned ? output.clone() : output;
+            return output;
         }
     }
 

@@ -242,7 +242,11 @@ final class BulkInput implements Iterator<Object[]>, AutoCloseable {
 
     static Object[] snapshot(Object[] values) {
         if (values == null) throw new IllegalArgumentException("Async rows require a non-null array");
-        Object[] copy = java.util.Arrays.copyOf(values,values.length,Object[].class);
+        return isolateValues(java.util.Arrays.copyOf(values,values.length,Object[].class));
+    }
+
+    /** The array is already owned. Detach mutable values supplied by callbacks or defaults. */
+    static Object[] isolateValues(Object[] copy) {
         for (int i=0;i<copy.length;i++) {
             Object value = copy[i];
             if (value == null) continue;
@@ -254,7 +258,7 @@ final class BulkInput implements Iterator<Object[]>, AutoCloseable {
             else if (type == java.sql.Timestamp.class || type == java.sql.Date.class || type == java.util.Date.class)
                 copy[i] = ((java.util.Date)value).clone();
             else if (type == RowView.class) copy[i] = ((RowView)value).snapshot();
-            else throw new IllegalArgumentException("Unsupported async value in column "+(i+1)+": "+type.getName());
+            else throw new IllegalArgumentException("Unsupported snapshot value in column "+(i+1)+": "+type.getName());
         }
         return copy;
     }

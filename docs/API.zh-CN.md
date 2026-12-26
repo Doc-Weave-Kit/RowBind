@@ -42,6 +42,7 @@ class Import {
 ### 直接投影和输出校验
 
 - `RowBindBulkCopy.into(table).columns(bigint("id").from("Record ID")).write(pool, file)` 使用 Path 或配置过的 `RowBind.raw(file)`，也接受调用方的 Connection。未设置 `from` 时按目标列名匹配。每列都要求源表头存在。`from` 不影响用户生成的数组。
+- `RowBind.raw(file).projectedCursor(columns)` 每行返回独立数组，自定义元素为浅拷贝语义。Bulk Copy 可用 `mapMapped` 修改映射结果，或用 `transformMapped` 惰性拆行。两者均按目标列顺序接收独立数组，隔离支持的可变 JDBC 值。
 - `RowBind.raw(file).reusingCursor(new ProjectedColumn("ID", Long.class))` 返回 `RowCursor<Object[]>`。每个游标只分配一个输出数组，下一次 `hasNext` 就可能覆盖它。需要保存、排队或缓存时先 `clone()`。普通 DTO、原始行快照和回调批次的所有权保持不变。
 - 输出校验默认 `BASIC`，只检查数组非空和列数。`NONE` 跳过结构和值检查，`STRICT` 增加类型、编码、长度和精度校验。文件解析、公式检查、声明合法性及源字段转换不受影响。`map` 沿用源行的取消检查，任意 `transform` 每次输出前另检查一次。
 

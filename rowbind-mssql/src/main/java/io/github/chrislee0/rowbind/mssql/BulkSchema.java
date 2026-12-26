@@ -58,6 +58,15 @@ final class BulkSchema {
         return reader.reusingCursor(projection);
     }
 
+    RowCursor<Object[]> projectOwned(RowBind<RowView> reader, ImportOptions config, boolean sync) throws IOException {
+        return reader.projectedCursor(projection).map(row -> {
+            // A filtering iterator may consume many inputs before returning its first output.
+            if (config.token != null) config.token.run();
+            if (sync && config.check != null && config.check != config.token) config.check.run();
+            return BulkInput.isolateValues(row);
+        });
+    }
+
     BulkColumn column(int ordinal) {
         if (ordinal < 1 || ordinal > columns.length)
             throw new IllegalArgumentException("Invalid column ordinal " + ordinal);

@@ -63,6 +63,7 @@ public final class AdapterChecks {
         cachedMetadata();
         ColumnTypeChecks.run();
         ConnectionChecks.run();
+        MappedChecks.run();
         SqlServerChecks.offlineWindows();
         WriterChecks.run();
         System.out.println(checks + " adapter checks passed");

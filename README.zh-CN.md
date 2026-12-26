@@ -108,6 +108,8 @@ try (RowCursor<Object[]> rows = RowBind.read(path, RecordSplitIterator.SourceRec
 
 默认同步写入。`copy.async(256).write(dataSource, file)` 会额外启动一个生产线程，按输出行数限制队列长度。JDBC 和事务仍由调用线程管理。离线测量中异步模式更慢，使用前请在实际数据库环境比较。参阅[双线程示例和失败处理](docs/IMPORT-GUIDE.zh-CN.md#可选双线程导入)。
 
+需要先做列映射再修改或拆行时，用 `copy.mapMapped(fn)` 或 `copy.transformMapped(factory)`。两者均接收独立的 `Object[]`。参见[40 列拆行示例](docs/IMPORT-GUIDE.zh-CN.md#24-映射后修改与拆行)。
+
 ## 切换 Excel 工作表
 
 ```java

@@ -17,6 +17,7 @@ import java.time.Duration;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 import io.github.chrislee0.rowbind.CancellationToken;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Function;
@@ -194,9 +195,24 @@ public final class RowBindBulkCopy {
         return new Source(reader -> reader.cursor().map(mapper));
     }
 
-    public Source transform(Function<java.util.Iterator<RowView>,java.util.Iterator<Object[]>> transform) {
+    public Source transform(Function<Iterator<RowView>,Iterator<Object[]>> transform) {
         Objects.requireNonNull(transform);
         return new Source(reader -> reader.cursor().transform(transform));
+    }
+
+    /** Map one projected row in columns() order. The mapper may update its owned array in place. */
+    public Source mapMapped(Function<Object[],Object[]> mapper) {
+        Objects.requireNonNull(mapper,"mapper");
+        return new Source(reader -> schema.projectOwned(reader,config,capacity==0).map(mapper));
+    }
+
+    /**
+     * Transform projected rows lazily. Each scan invokes the factory once. Return independently
+     * owned outputs and never mutate them after handoff. Computed columns are not re-evaluated.
+     */
+    public Source transformMapped(Function<Iterator<Object[]>,Iterator<Object[]>> transform) {
+        Objects.requireNonNull(transform,"transform");
+        return new Source(reader -> schema.projectOwned(reader,config,capacity==0).transform(transform));
     }
 
     @FunctionalInterface
@@ -205,6 +221,7 @@ public final class RowBindBulkCopy {
     public final class Source {
         private final Open open;
         private Source(Open open) { this.open = open; }
+        CursorFactory factory(RowBind<RowView> reader) { return () -> open.read(reader); }
         public long write(DataSource pool, Path path) throws IOException, SQLException {
             return write(pool,RowBind.raw(path));
         }
@@ -212,10 +229,10 @@ public final class RowBindBulkCopy {
             return write(connection,RowBind.raw(path));
         }
         public long write(DataSource pool, RowBind<RowView> reader) throws IOException, SQLException {
-            return RowBindBulkCopy.this.write(pool,() -> open.read(reader));
+            return RowBindBulkCopy.this.write(pool,factory(reader));
         }
         public long write(Connection connection, RowBind<RowView> reader) throws IOException, SQLException {
-            return RowBindBulkCopy.this.write(connection,() -> open.read(reader));
+            return RowBindBulkCopy.this.write(connection,factory(reader));
         }
     }
 
