@@ -74,13 +74,17 @@ Here `process` and `save` are application methods returning boolean. forEach and
 
 ## Streaming expansion and SQL Server Bulk Copy
 
-Ordinary imports use just `rowbind` and fetch no SQL Server driver. Bulk Copy applications use `rowbind-mssql`, which brings in core and the driver. Reuse the User reader above.
+Ordinary imports use just `rowbind` and fetch no SQL Server driver. Bulk Copy applications use `rowbind-mssql`, which brings in core and the driver. Write directly into an existing table without a DTO.
 
 ```java
-long written = RowBindBulkCopy.into("dbo.Users")
-        .columns(BulkColumn.bigint("id"), BulkColumn.nvarchar("name", 100))
-        .write(pool, reader, user -> new Object[] { user.id, user.name });
+long written = RowBindBulkCopy.into("dbo.ImportTemp")
+        .columns(BulkColumn.bigint("recordId").from("Record ID"),
+                 BulkColumn.nvarchar("owner", 100).from("Owner"),
+                 BulkColumn.datetime2("dueDate", 3).from("Due Date"))
+        .write(dataSource, file);
 ```
+
+Default `BulkValidation.BASIC` checks output array presence and width. Add `.validation(BulkValidation.STRICT)` before `write` for the previous per-value checks. Use `NONE` only for trusted arrays. Header matching and file decoding always run. For business logic use `cursor().map(...)` or `cursor().transform(...)`.
 
 A dedicated DataSource uses one commit per file by default. With a Connection, the caller controls the transaction. See the [Batch saving and Bulk Copy guide](docs/IMPORT-GUIDE.md).
 

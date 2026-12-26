@@ -39,6 +39,14 @@ class Import {
 - `cursor().map(fn)` 惰性一对一转换，`transform(factory)` 支持过滤与拆行。两者均返回接管上游资源的新游标。
 - `RowBindBulkCopy.write` 接管并关闭游标。传入独立 DataSource 默认每个文件提交一次，可用 `commitEvery(n)` 按输出行分窗。传入 Connection 由外层事务控制，禁止分窗提交。
 
+### 直接投影和输出校验
+
+- `RowBindBulkCopy.into(table).columns(bigint("id").from("Record ID")).write(pool, file)` 使用 Path 或配置过的 `RowBind.raw(file)`，也接受调用方的 Connection。未设置 `from` 时按目标列名匹配。每列都要求源表头存在。`from` 不影响用户生成的数组。
+- `RowBind.raw(file).reusingCursor(new ProjectedColumn("ID", Long.class))` 返回 `RowCursor<Object[]>`。每个游标只分配一个输出数组，下一次 `hasNext` 就可能覆盖它。需要保存、排队或缓存时先 `clone()`。普通 DTO、原始行快照和回调批次的所有权保持不变。
+- 输出校验默认 `BASIC`，只检查数组非空和列数。`NONE` 跳过结构和值检查，`STRICT` 增加类型、编码、长度和精度校验。文件解析、公式检查、声明合法性及源字段转换不受影响。`map` 沿用源行的取消检查，任意 `transform` 每次输出前另检查一次。
+
+### 游标生命周期
+
 旧版的布尔 next() 和 get() 已移除。cursor() 返回实现 Iterator 和 AutoCloseable 的 RowCursor。打开时可能抛出 IOException，迭代和关闭时用 UncheckedIOException 保留原始原因。回调入口仍抛出受检 IOException。重复 hasNext() 最多预读一行，可能立即使上一个 RowView 失效。需要保留时先 snapshot()。到达末尾后 hasNext() 返回 false，next() 抛出 NoSuchElementException。提前关闭或出错后再迭代会抛出 IllegalStateException。读取过程中禁止修改配置。
 
 每次 transform 只调用一次工厂，可连续过滤、延迟输出或拆行。用 try-with-resources 管理最外层，勿交替使用上下游。自动关闭实现 AutoCloseable 的转换器，清理异常附加到首个异常。limit 和 report 按源行统计，包含已预读的源行。取消检查也覆盖同一源行产生的连续输出，长时间运行的用户代码仍需自行检查。

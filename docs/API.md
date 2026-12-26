@@ -39,6 +39,14 @@ class Import {
 - `cursor().map(fn)` lazily maps one-to-one. `transform(factory)` also supports filtering and expansion. Both transfer ownership to the returned cursor.
 - `RowBindBulkCopy.write` takes and closes the cursor. With a dedicated DataSource, commit once per file or per `commitEvery(n)` output rows. A borrowed Connection leaves transactions to the caller and rejects `commitEvery`.
 
+### Direct projection and validation
+
+- `RowBindBulkCopy.into(table).columns(bigint("id").from("Record ID")).write(pool, file)` takes a Path or configured `RowBind.raw(file)` and also accepts a caller-owned Connection. Required headers default to destination names. `from` has no effect on caller-produced arrays.
+- `RowBind.raw(file).reusingCursor(new ProjectedColumn("ID", Long.class))` returns a `RowCursor<Object[]>` with a single array per cursor. Even the next `hasNext` may overwrite it. Call `clone()` before retaining, queuing or buffering it. DTOs, raw snapshots and callback lists keep their existing ownership.
+- Default `BASIC` checks non-null arrays and width. `NONE` skips structure and value checks. `STRICT` adds type, encoding, size and precision checks. File parsing, formula checks, schema declaration checks and conversion stay active. Maps share source checks. Each arbitrary transform checks cancellation before emitting an output.
+
+### Cursor lifetime
+
 The former boolean next()/get() pair is retired. cursor() returns a RowCursor implementing Iterator and AutoCloseable. Opening can throw IOException. Iteration and close wrap I/O errors in UncheckedIOException with the cause. Callback APIs retain checked IOException. Repeated hasNext() prefetches at most one row and can expire the previous RowView. Call snapshot() before lookahead if needed. After EOF hasNext() stays false and next() throws NoSuchElementException. Iterating after early close or failure raises IllegalStateException. Configuration changes during a scan fail fast.
 
 Each transform invokes its factory once and can filter, buffer or expand. Use try-with-resources on the outermost cursor. Do not interleave upstream and downstream consumption. AutoCloseable stages close downstream first on explicit close, with cleanup failures suppressed on the primary exception. Limit and report count source rows including lookahead. Cancellation checks cover consecutive derived outputs. Long-running user code must check independently.

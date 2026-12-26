@@ -88,3 +88,28 @@ CP="target/classes:rowbind-mssql/target/classes:$JDBC_JAR"
 javac -encoding UTF-8 -cp "$CP" -d target/bench benchmarks/BulkDataBenchmark.java
 java -Xms32m -Xmx32m -XX:+UseSerialGC -cp "target/bench:$CP" io.github.chrislee0.rowbind.mssql.BulkDataBenchmark
 ```
+
+## Output validation and direct projection
+
+The historical hot-path comparison above uses per-value validation. The current [adapter benchmark](BulkDataBenchmark.java) runs all three levels. On Zulu 8u452, 32 MiB Serial GC, mssql-jdbc 13.6.2.jre8, 500,000 two-column outputs per sample, median of five after three warmups, one run measured the following times in milliseconds.
+
+| Input | NONE | BASIC | STRICT |
+| --- | ---: | ---: | ---: |
+| UTF-8 varchar(64) | 11.80 | 7.03 | 26.93 |
+| nvarchar(64) | 13.62 | 7.13 | 17.25 |
+
+All modes allocated 40 B/row in this producer. Timing varies with JIT compilation and test order. NONE has no guaranteed advantage over BASIC. Only STRICT performs per-value checks.
+
+[DirectImportBenchmark.java](DirectImportBenchmark.java) alternates DTO plus map and direct projection. Each sample parses 100,000 CSV records with an ID, owner, millisecond ISO timestamp and one ignored field, then consumes the adapter using BASIC. Same JVM settings, three warmups and five measured samples per path. The earlier core is d3ed6a4. The later core includes 22dc302.
+
+| Path | Before date change, ms | After, ms | Before → after B/row |
+| --- | ---: | ---: | ---: |
+| DTO, map to fresh array | 128.69 | 36.34 | 2080 → 480 |
+| Direct, reuse one array | 121.81 | 37.46 | 2048 → 448 |
+
+Direct projection saved 32 B/row here. The measured time improvement is mainly from common ISO parsing in both paths. This narrow test shows no clear direct throughput advantage. Allocation volume differs from peak retained heap. These tests exclude JDBC writes and SQL Server. Run with the same CP and JDBC_JAR as above.
+
+```sh
+javac -encoding UTF-8 -cp "$CP" -d target/bench benchmarks/DirectImportBenchmark.java
+java -Xms32m -Xmx32m -XX:+UseSerialGC -cp "target/bench:$CP" io.github.chrislee0.rowbind.mssql.DirectImportBenchmark
+```

@@ -4,17 +4,27 @@ From the repository root, run `mvn clean install` then `mvn -f rowbind-mssql/pom
 
 ## Start with RowBindBulkCopy
 
-See the [file import guide](../docs/IMPORT-GUIDE.md) or [中文导入指南](../docs/IMPORT-GUIDE.zh-CN.md) for complete examples. With static imports from BulkColumn and an existing reader, use the following pattern.
+See the [file import guide](../docs/IMPORT-GUIDE.md) or [中文导入指南](../docs/IMPORT-GUIDE.zh-CN.md) for complete examples. With static imports from BulkColumn and a Path, use the following pattern.
 
 ```java
-RowBindBulkCopy copy = RowBindBulkCopy.into("dbo.Users")
-        .columns(bigint("id"), nvarchar("name", 100));
-long sent = copy.write(pool, reader, user -> new Object[] { user.id, user.name });
+RowBindBulkCopy copy = RowBindBulkCopy.into("dbo.ImportTemp")
+        .columns(bigint("recordId").from("Record ID"),
+                 nvarchar("owner", 100).from("Owner"),
+                 datetime2("dueDate", 3).from("Due Date"));
+long sent = copy.write(pool, file);
 ```
 
 A dedicated local DataSource defaults to one transaction for the file. Chain `.commitEvery(n)` for independent output windows. A borrowed Connection keeps its transaction settings and rejects `commitEvery`. Both paths close the cursor. Defaults are 262,144 rows per driver batch, 600 seconds for Bulk Copy, keep nulls enabled, table lock and internal transactions disabled. Each setting returns a new configuration.
 
-The configuration shares immutable column definitions and ordinals. Each window has a separate current row and reusable varchar encoding buffers. `next()` validates once per output. `getRowData()` returns the cached array. See [allocation measurements](../benchmarks/README.md).
+Pass `RowBind.raw(file).sheet("Import")` instead of the Path to configure reading. Direct imports require each named header, defaulting to the destination name. Direct varbinary reads standard Base64. One array per cursor is reused across driver batches and commit windows. Inspection of SQLServerBulkCopy.writeBatchData in 12.8.1, 13.2.1 and 13.6.2 (jre8) found local array access and synchronous column consumption before the next advance. Retest this assumption when upgrading drivers. A live direct round trip is included in the optional suite.
+
+For custom calculations use `copy.write(pool, reader, mapper)` or pass `reader.cursor().map(mapper)`. For filtering and expansion pass `reader.cursor().transform(factory)`. Only direct projection uses `from`. Callers producing arrays should return fresh arrays.
+
+### Validation levels
+
+Default `BulkValidation.BASIC` checks only array presence and width. `copy.validation(BulkValidation.NONE)` skips all output checks. Opt into `copy.validation(BulkValidation.STRICT)` for previous per-value validation. Low-level constructors accept the level last, with or without an output limit. Declaration checks, input decoding and conversion errors are independent of these levels. Configure STRICT when silent coercion would be costly. Always verify the destination.
+
+The configuration shares immutable column definitions, projected decoders and ordinals. Only STRICT allocates reusable varchar encoding buffers per window. `next()` applies the selected checks once per output. `getRowData()` returns the cached array. See [allocation measurements](../benchmarks/README.md).
 
 ## Low-level adapter with an external transaction
 
@@ -64,7 +74,7 @@ The batch size controls driver batches. One commit here covers the entire file. 
 
 Each call to next advances once. Repeated getRowData returns the same array until the next advance. It throws before the first row, after failure and at EOF. Supply a fresh array per output. Column names drive explicit one-based ordinal-to-name mappings. Use null for SQL NULL. Use setKeepNulls(true) when a destination default should not replace it. No schema discovery or coercion is performed here.
 
-| Factory | Java value | Local validation |
+| Factory | Java value | STRICT value checks and declared limits |
 | --- | --- | --- |
 | integer, bigint, bit | Integer, Long, Boolean | Exact wrapper type |
 | decimal | BigDecimal | Precision 1–38 and scale 0–precision. Excess fractional scale fails even for trailing zeros |

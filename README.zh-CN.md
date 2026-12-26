@@ -74,13 +74,17 @@ class ImportUsers {
 
 ## 流式拆行与 SQL Server Bulk Copy
 
-普通读取只需 `rowbind`，不会下载 SQL Server 驱动。Bulk Copy 应用改用 `rowbind-mssql`，自动引入核心和驱动。下例复用上面的 User 和已配置的 reader。
+普通读取只需 `rowbind`，不会下载 SQL Server 驱动。Bulk Copy 应用改用 `rowbind-mssql`，自动引入核心和驱动。下例将文件直接写入已存在的表，无需 DTO。
 
 ```java
-long written = RowBindBulkCopy.into("dbo.Users")
-        .columns(BulkColumn.bigint("id"), BulkColumn.nvarchar("name", 100))
-        .write(pool, reader, user -> new Object[] { user.id, user.name });
+long written = RowBindBulkCopy.into("dbo.ImportTemp")
+        .columns(BulkColumn.bigint("recordId").from("Record ID"),
+                 BulkColumn.nvarchar("owner", 100).from("Owner"),
+                 BulkColumn.datetime2("dueDate", 3).from("Due Date"))
+        .write(dataSource, file);
 ```
+
+默认 `BulkValidation.BASIC` 只检查输出数组非空和长度。若沿用以前的逐列校验，在 `write` 前添加 `.validation(BulkValidation.STRICT)`。`NONE` 仅适用于可信数组。文件解码和表头检查始终执行。需要业务计算时可使用 `cursor().map(...)` 或 `cursor().transform(...)`。
 
 传入独立 DataSource 默认整文件一次提交。传入 Connection 时由调用方控制事务。完整代码和拆行见[普通批量保存与 Bulk Copy 导入指南](docs/IMPORT-GUIDE.zh-CN.md)。
 
