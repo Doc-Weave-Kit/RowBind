@@ -39,6 +39,18 @@ class Import {
 - `cursor().map(fn)` 惰性一对一转换，`transform(factory)` 支持过滤与拆行。两者均返回接管上游资源的新游标。
 - `RowBindBulkCopy.write` 接管并关闭游标。传入独立 DataSource 默认每个文件提交一次，可用 `commitEvery(n)` 按输出行分窗。传入 Connection 由外层事务控制，禁止分窗提交。
 
+### Bulk Copy 转换顺序
+
+所有转换方法均返回新的 `RowBindBulkCopy`。可重复调用 `mapMapped` 和 `transformMapped`，每次按声明顺序追加一个阶段。只允许在首个转换位置使用一次 `map` 或 `transform`。配置顺序错误会立即抛出 `IllegalStateException`。
+
+| 写入输入 | 第一阶段 | 后续处理 |
+|---|---|---|
+| `Path` 或 `RowBind.raw(file)` | 默认按列映射，或用原始转换接管 | 按声明顺序执行映射后阶段 |
+| `write(target, reader, mapper)` | 调用方的 mapper 生成数组 | 仅接受映射后阶段 |
+| `RowCursor<Object[]>` 或 `CursorFactory` | 使用已有数组 | 仅接受映射后阶段 |
+
+`target` 可为 DataSource 或 Connection。数组入口若配置了原始转换，会在打开工厂前拒绝，已传入的游标会关闭。`tryWrite(pool, path)` 和 `tryWrite(pool, factory)` 沿用对应规则，失败见 `ImportReport.failure`。每个阶段只执行一次，写入前必须配置列。
+
 ### 直接投影和输出校验
 
 - `RowBindBulkCopy.into(table).columns(bigint("id").from("Record ID")).write(pool, file)` 使用 Path 或配置过的 `RowBind.raw(file)`，也接受调用方的 Connection。未设置 `from` 时按目标列名匹配。每列都要求源表头存在。`from` 不影响用户生成的数组。

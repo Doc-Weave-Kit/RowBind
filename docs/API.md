@@ -39,6 +39,18 @@ class Import {
 - `cursor().map(fn)` lazily maps one-to-one. `transform(factory)` also supports filtering and expansion. Both transfer ownership to the returned cursor.
 - `RowBindBulkCopy.write` takes and closes the cursor. With a dedicated DataSource, commit once per file or per `commitEvery(n)` output rows. A borrowed Connection leaves transactions to the caller and rejects `commitEvery`.
 
+### Bulk Copy stage order
+
+Every transformation returns a new `RowBindBulkCopy`. Each `mapMapped` or `transformMapped` appends one stage in declaration order. A single `map` or `transform` is allowed only as the first transformation. Invalid ordering throws `IllegalStateException` at configuration time.
+
+| Input to write | Initial conversion | Downstream stages |
+|---|---|---|
+| `Path` or `RowBind.raw(file)` | Typed column projection or a raw stage replacing it | All mapped stages in order |
+| `write(target, reader, mapper)` | Caller mapper builds the arrays | Mapped stages only |
+| `RowCursor<Object[]>` or `CursorFactory` | Caller supplies arrays | Mapped stages only |
+
+The target can be a DataSource or Connection. Array inputs with a raw stage fail before opening a factory. An already supplied cursor is closed on rejection. `tryWrite(pool, path)` and `tryWrite(pool, factory)` follow the corresponding write rules and expose failures in `ImportReport.failure`. Each stage applies once. Configure columns before writing.
+
 ### Direct projection and validation
 
 - `RowBindBulkCopy.into(table).columns(bigint("id").from("Record ID")).write(pool, file)` takes a Path or configured `RowBind.raw(file)` and also accepts a caller-owned Connection. Required headers default to destination names. `from` has no effect on caller-produced arrays.

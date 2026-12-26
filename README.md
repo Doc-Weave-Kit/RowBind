@@ -108,7 +108,7 @@ Migrate boolean next() and get() to hasNext() and next(). Consume and close only
 
 Writes are synchronous by default. `copy.async(256).write(dataSource, file)` adds one producer and a bounded queue of output rows. JDBC and transactions stay on the caller thread. Async was slower in the offline test. Measure with your actual database before enabling it. See [ownership and failure handling](docs/IMPORT-GUIDE.md#optional-bounded-pipeline).
 
-Use `copy.mapMapped(fn)` or `copy.transformMapped(factory)` to edit or expand owned `Object[]` rows after column mapping. See the [40-column split example](docs/IMPORT-GUIDE.md#24-edit-or-split-after-projection).
+`into` and all four transformations return a new `RowBindBulkCopy`. Recompile callers after upgrading. Chain `base.mapMapped(clean).transformMapped(split).mapMapped(finish).batchSize(262144)` to clean, split and finalize rows while retaining the original configuration. See the [40-column split example](docs/IMPORT-GUIDE.md#24-edit-or-split-after-projection).
 
 ## Excel worksheets
 

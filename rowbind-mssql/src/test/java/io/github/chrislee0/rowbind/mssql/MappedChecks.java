@@ -35,19 +35,19 @@ final class MappedChecks {
     private static void oneToOne(Path file, RowBindBulkCopy copy) throws Exception {
         RowBind<RowView> reader = RowBind.raw(file).limit(2);
         List<Object[]> outputs = new ArrayList<>();
-        RowBindBulkCopy.Source source = copy.mapMapped(row -> {
+        RowBindBulkCopy source = copy.mapMapped(row -> {
             check(row[2].equals((short)0));
             row[0] = (int)row[0]+10;
             return row;
         });
         WriterChecks.Session owner = new WriterChecks.Session();
-        check(copy.execute(null,owner.connection,copy.open(source.factory(reader)),(c,data) -> {
+        check(source.execute(null,owner.connection,source.openFile(reader),(c,data) -> {
             while (data.next()) outputs.add(data.getRowData());
         })==2);
         check(owner.calls.isEmpty());
         check(Arrays.equals(outputs.get(0),new Object[]{11,"a|/1\nb|/2\nd|/4",(short)0,2}));
         check(Arrays.equals(outputs.get(1),new Object[]{12,"missing",(short)0,4}));
-        RowBindBulkCopy.Source empty = copy.transformMapped(input -> {
+        RowBindBulkCopy empty = copy.transformMapped(input -> {
             while (input.hasNext()) input.next();
             return Collections.emptyIterator();
         });
@@ -69,7 +69,7 @@ final class MappedChecks {
             ImportReport[] report = {null};
             RowBindBulkCopy copy = (async ? base.async(1) : base).onReport(r -> report[0]=r);
             int[] factories = {0};
-            RowBindBulkCopy.Source source = copy.transformMapped(input -> {
+            RowBindBulkCopy source = copy.transformMapped(input -> {
                 check((Thread.currentThread()!=caller)==async);
                 factories[0]++;
                 return new DetailsSplitIterator(input);
@@ -78,7 +78,7 @@ final class MappedChecks {
             for (int scan=1;scan<=2;scan++) {
                 List<Object[]> outputs = new ArrayList<>();
                 WriterChecks.Session owner = new WriterChecks.Session();
-                check(copy.execute(owner.pool,null,copy.open(source.factory(reader)),(c,data) -> {
+                check(source.execute(owner.pool,null,source.openFile(reader),(c,data) -> {
                     check(Thread.currentThread()==caller);
                     while (data.next()) outputs.add(data.getRowData());
                 })==4);
@@ -104,7 +104,7 @@ final class MappedChecks {
                 varbinaryMax("bin").constant(bytes),date("day").constant(day),
                 datetime2("stamp",7).computed(r -> { stamp.setNanos((int)r[0]*100); return stamp; }),
                 nvarcharMax("Details"));
-        RowBindBulkCopy.Source source = copy.transformMapped(input -> {
+        RowBindBulkCopy source = copy.transformMapped(input -> {
             check(input.hasNext() && input.hasNext());
             Object[] first = input.next();
             check(input.hasNext() && input.hasNext());
@@ -116,7 +116,7 @@ final class MappedChecks {
             check(((byte[])second[1])[0]==1 && bytes[0]==1 && day.equals(second[2]) && day.getTime()!=0);
             return Arrays.asList(first,second).iterator();
         });
-        try (RowCursor<Object[]> cursor = source.factory(RowBind.raw(file)).open()) {
+        try (RowCursor<Object[]> cursor = source.fileCursor(RowBind.raw(file))) {
             check(cursor.hasNext() && cursor.hasNext() && cursor.next()[0].equals(1));
             check(cursor.next()[0].equals(2) && !cursor.hasNext());
         }
@@ -131,9 +131,10 @@ final class MappedChecks {
         RowBind<RowView> reader = RowBind.raw(file);
         WriterChecks.Session owner = new WriterChecks.Session();
         try {
-            copy.execute(owner.pool,null,copy.open(copy.mapMapped(row -> {
+            RowBindBulkCopy invalid = copy.mapMapped(row -> {
                 row[0] = "bad"; return row;
-            }).factory(reader)),(c,data) -> data.next());
+            });
+            invalid.execute(owner.pool,null,invalid.openFile(reader),(c,data) -> data.next());
             throw new AssertionError();
         } catch (IllegalArgumentException e) {
             check(e.getMessage().contains("Integer"));

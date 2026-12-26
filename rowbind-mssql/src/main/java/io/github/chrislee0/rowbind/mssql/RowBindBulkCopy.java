@@ -25,6 +25,9 @@ import java.util.concurrent.ThreadFactory;
 
 /**
  * Immutable, reusable import configuration. Supply trusted destination identifiers.
+ * Configure columns before writing. File inputs use typed projection unless an initial
+ * raw stage replaces it. Array inputs accept only mapped stages. User callbacks are
+ * shared across copies and must be safe for concurrent calls when sharing a writer.
  * All write methods consume and close the supplied cursor. A DataSource supplies a
  * dedicated connection for local transactions. A supplied Connection stays caller-owned.
  */
@@ -116,23 +119,24 @@ public final class RowBindBulkCopy {
         return with(c -> c.report = Objects.requireNonNull(listener));
     }
 
-    public static Destination into(String table) {
+    /** Configure columns anywhere in the chain before writing. */
+    public static RowBindBulkCopy into(String table) {
         if (table == null || table.trim().isEmpty()) throw new IllegalArgumentException("Missing table");
-        return new Destination(table);
+        return new RowBindBulkCopy(table,null,262144,600,false,true,0,BulkValidation.BASIC,0,new ImportOptions());
     }
 
-    public static final class Destination {
-        private final String table;
+    public RowBindBulkCopy columns(BulkColumn... columns) {
+        return columns(Arrays.asList(columns));
+    }
 
-        private Destination(String table) { this.table = table; }
+    /** Replace the entire destination schema without changing stages or writer settings. */
+    public RowBindBulkCopy columns(List<BulkColumn> columns) {
+        return new RowBindBulkCopy(table,new BulkSchema(columns,config.varcharCharset),batchSize,timeout,
+                tableLock,keepNulls,commitEvery,validation,capacity,config);
+    }
 
-        public RowBindBulkCopy columns(BulkColumn... columns) {
-            return columns(Arrays.asList(columns));
-        }
-
-        public RowBindBulkCopy columns(List<BulkColumn> columns) {
-            return new RowBindBulkCopy(table,new BulkSchema(columns),262144,600,false,true,0,BulkValidation.BASIC,0,new ImportOptions());
-        }
+    private void requireColumns() {
+        if (schema == null) throw new IllegalStateException("Configure columns(...) before writing");
     }
 
     private RowBindBulkCopy(String table, BulkSchema schema, int batchSize, int timeout,
@@ -156,8 +160,10 @@ public final class RowBindBulkCopy {
 
     /** Default STRICT validation encoding for varchar and varchar(max). Column overrides win. */
     public RowBindBulkCopy varcharCharset(Charset charset) {
-        return new RowBindBulkCopy(table,schema.varcharCharset(charset),batchSize,timeout,tableLock,keepNulls,
-                commitEvery,validation,capacity,config);
+        ImportOptions copy = new ImportOptions(config);
+        copy.varcharCharset = Objects.requireNonNull(charset,"charset");
+        return new RowBindBulkCopy(table,schema == null ? null : schema.varcharCharset(charset),batchSize,
+                timeout,tableLock,keepNulls,commitEvery,validation,capacity,copy);
     }
 
     /** Defaults to BASIC. Select STRICT for value checks or NONE for trusted producers. */
@@ -190,61 +196,48 @@ public final class RowBindBulkCopy {
         return new RowBindBulkCopy(table,schema,batchSize,timeout,tableLock,keepNulls,outputRows,validation,capacity,config);
     }
 
-    public Source map(Function<RowView,Object[]> mapper) {
-        Objects.requireNonNull(mapper);
-        return new Source(reader -> reader.cursor().map(mapper));
-    }
-
-    public Source transform(Function<Iterator<RowView>,Iterator<Object[]>> transform) {
-        Objects.requireNonNull(transform);
-        return new Source(reader -> reader.cursor().transform(transform));
-    }
-
-    /** Map one projected row in columns() order. The mapper may update its owned array in place. */
-    public Source mapMapped(Function<Object[],Object[]> mapper) {
+    /** Replace file projection with a raw one-to-one stage. Must be the first stage. */
+    public RowBindBulkCopy map(Function<RowView,Object[]> mapper) {
         Objects.requireNonNull(mapper,"mapper");
-        return new Source(reader -> schema.projectOwned(reader,config,capacity==0).map(mapper));
+        return with(c -> c.pipeline = c.pipeline.start(rows -> rows.map(mapper)));
     }
 
-    /**
-     * Transform projected rows lazily. Each scan invokes the factory once. Return independently
-     * owned outputs and never mutate them after handoff. Computed columns are not re-evaluated.
-     */
-    public Source transformMapped(Function<Iterator<Object[]>,Iterator<Object[]>> transform) {
+    /** Replace file projection with one raw iterator factory per scan. Must be the first stage. */
+    public RowBindBulkCopy transform(Function<Iterator<RowView>,Iterator<Object[]>> transform) {
         Objects.requireNonNull(transform,"transform");
-        return new Source(reader -> schema.projectOwned(reader,config,capacity==0).transform(transform));
+        return with(c -> c.pipeline = c.pipeline.start(rows -> rows.transform(transform)));
+    }
+
+    /** Append a one-to-one stage. The mapper may update its owned input array in place. */
+    public RowBindBulkCopy mapMapped(Function<Object[],Object[]> mapper) {
+        Objects.requireNonNull(mapper,"mapper");
+        return with(c -> c.pipeline = c.pipeline.append(rows -> rows.map(mapper)));
+    }
+
+    /** Append a lazy stage. Transfer distinct output arrays and never mutate them after handoff. */
+    public RowBindBulkCopy transformMapped(Function<Iterator<Object[]>,Iterator<Object[]>> transform) {
+        Objects.requireNonNull(transform,"transform");
+        return with(c -> c.pipeline = c.pipeline.append(rows -> rows.transform(transform)));
     }
 
     @FunctionalInterface
-    private interface Open { RowCursor<Object[]> read(RowBind<RowView> reader) throws IOException; }
-
-    public final class Source {
-        private final Open open;
-        private Source(Open open) { this.open = open; }
-        CursorFactory factory(RowBind<RowView> reader) { return () -> open.read(reader); }
-        public long write(DataSource pool, Path path) throws IOException, SQLException {
-            return write(pool,RowBind.raw(path));
-        }
-        public long write(Connection connection, Path path) throws IOException, SQLException {
-            return write(connection,RowBind.raw(path));
-        }
-        public long write(DataSource pool, RowBind<RowView> reader) throws IOException, SQLException {
-            return RowBindBulkCopy.this.write(pool,factory(reader));
-        }
-        public long write(Connection connection, RowBind<RowView> reader) throws IOException, SQLException {
-            return RowBindBulkCopy.this.write(connection,factory(reader));
-        }
+    private interface Attempt {
+        void run(RowBindBulkCopy writer) throws IOException, SQLException;
     }
 
     /** Capture operation failures as data. Inspect failure before scheduling follow-up work. */
     public ImportReport tryWrite(DataSource pool, Path path) {
-        return tryWrite(pool,() -> schema.project(RowBind.raw(path)));
+        return attempt(writer -> writer.write(pool,path));
     }
 
     public ImportReport tryWrite(DataSource pool, CursorFactory source) {
+        return attempt(writer -> writer.write(pool,source));
+    }
+
+    private ImportReport attempt(Attempt operation) {
         long start = System.nanoTime();
         ImportReport[] result = new ImportReport[1];
-        try { onReport(r -> result[0] = r).write(pool,source); }
+        try { operation.run(onReport(r -> result[0] = r)); }
         catch (IOException | SQLException | RuntimeException failure) {
             if (result[0] == null) result[0] = new ImportReport(start,failure);
         }
@@ -264,12 +257,12 @@ public final class RowBindBulkCopy {
 
     /** Use raw reader settings for sheet, header, limits, cancellation and text conversion. */
     public long write(DataSource pool, RowBind<RowView> reader) throws IOException, SQLException {
-        return write(pool,() -> schema.project(reader));
+        return execute(pool,null,openFile(reader),this::send);
     }
 
     /** Uses the configured raw reader and leaves transaction control to the caller. */
     public long write(Connection connection, RowBind<RowView> reader) throws IOException, SQLException {
-        return write(connection,() -> schema.project(reader));
+        return execute(null,connection,openFile(reader),this::send);
     }
 
     public <T> long write(DataSource pool, RowBind<T> reader,
@@ -306,14 +299,41 @@ public final class RowBindBulkCopy {
         return execute(null,connection,open(factory),this::send);
     }
 
+    RowCursor<Object[]> fileCursor(RowBind<RowView> reader) throws IOException {
+        return config.pipeline.file(reader,schema,config,capacity==0);
+    }
+
+    BulkInput openFile(RowBind<RowView> reader) throws IOException {
+        requireColumns();
+        return start(() -> fileCursor(reader));
+    }
+
+    private BulkInput start(CursorFactory factory) throws IOException {
+        return capacity == 0 ? new BulkInput(factory.open(),config) : new BulkInput(capacity,factory,config,null);
+    }
+
+    private void checkArrayInput() {
+        requireColumns();
+        config.pipeline.checkArrayInput();
+    }
+
     BulkInput open(CursorFactory factory) throws IOException {
         Objects.requireNonNull(factory,"factory");
-        return capacity == 0 ? new BulkInput(factory.open(),config) : new BulkInput(capacity,factory,config,null);
+        checkArrayInput();
+        return start(() -> config.pipeline.arrays(factory.open(),config,capacity==0));
     }
 
     private BulkInput take(RowCursor<Object[]> rows) {
         Objects.requireNonNull(rows,"rows");
-        return capacity == 0 ? new BulkInput(rows,config) : new BulkInput(capacity,() -> rows,config,rows);
+        try {
+            checkArrayInput();
+        } catch (IllegalStateException invalid) {
+            try { rows.close(); }
+            catch (RuntimeException | Error cleanup) { if (cleanup != invalid) invalid.addSuppressed(cleanup); }
+            throw invalid;
+        }
+        return capacity == 0 ? new BulkInput(config.pipeline.arrays(rows,config,true),config)
+                : new BulkInput(capacity,() -> config.pipeline.arrays(rows,config,false),config,rows);
     }
 
     long write(DataSource pool, RowCursor<Object[]> rows, Sender sender) throws SQLException {

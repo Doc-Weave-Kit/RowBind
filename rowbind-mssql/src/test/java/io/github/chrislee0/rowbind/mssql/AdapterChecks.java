@@ -64,6 +64,7 @@ public final class AdapterChecks {
         ColumnTypeChecks.run();
         ConnectionChecks.run();
         MappedChecks.run();
+        PipelineChecks.run();
         SqlServerChecks.offlineWindows();
         WriterChecks.run();
         System.out.println(checks + " adapter checks passed");

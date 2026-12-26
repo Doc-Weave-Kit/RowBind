@@ -22,6 +22,10 @@ For custom calculations use `copy.write(pool, reader, mapper)` or pass `reader.c
 
 Numeric constants and defaults are converted once. For example, `tinyint("dataType").constant(0)` accepts an integer literal. Custom output arrays still require Short for tinyint. JDBC wrappers are resolved only for Bulk Copy. See [connection ownership](../docs/CONTAINERS.md).
 
+### Composing a writer
+
+`into` and all four transformation methods return `RowBindBulkCopy`. Recompile callers after upgrading. Keep the result of each configuration call. For example, `copy.mapMapped(clean).transformMapped(split).mapMapped(finish).batchSize(5000)` appends stages without changing `copy`. Declare columns anywhere before writing. One initial `map` or `transform` replaces file projection. DTO mappers, array cursors and cursor factories accept only mapped stages. See [terminal overloads](../docs/API.md#bulk-copy-stage-order).
+
 ### Bounded imports
 
 `copy.async(256).write(pool, file)` adds one producer per write. To create an entire pipeline on that thread pass `copy.async(256).write(pool, () -> reader.cursor().transform(factory))`. Use `async(capacity, threadFactory)` to customize the thread. Queued arrays are copied. The producer snapshots mutable binary, date, timestamp and RowView values and rejects unknown value types. Consumers own JDBC. An active local transaction attempts rollback after failure. Committed windows remain durable. A borrowed Connection remains external. A five-second join timeout leaves producer termination unconfirmed. See [cancellation, ownership and interruption](../docs/IMPORT-GUIDE.md#optional-bounded-pipeline). The [offline benchmark](../benchmarks/README.md) favors synchronous execution for a cheap consumer.

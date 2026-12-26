@@ -254,7 +254,7 @@ long written = items.write(pool, RowBind.read(file, RecordSplitIterator.SourceRe
 
 ### 2.4 映射后修改与拆行
 
-已有列配置时，`copy.mapMapped(row -> { row[39] = "/default"; return row; }).write(conn, file)` 可以原地修改第 40 列。需要过滤或拆行时使用 `transformMapped`。这两种写法先按 `columns(...)` 声明顺序处理来源别名、类型、常量、默认值和计算列，再调用转换，最后按配置校验输出数组。修改字段后不会重算计算列。原有 `map` 和 `transform` 仍然接收原始 RowView。
+文件导入默认先按 `columns(...)` 的声明顺序处理别名、类型、常量、默认值和计算列。下面的例子先用 `mapMapped` 清理 Details，再用 `transformMapped` 拆行，最后用第二个 `mapMapped` 统一 Path 的分隔符。每个阶段只处理上一步的输出。计算列不会随编辑自动重算，最终输出按配置校验。
 
 下例的前 38 列为 id、c1 至 c37，最后两列是 Details 和 Path。来源只需提供前 39 列。将测试源码中的 [DetailsSplitIterator](../rowbind-mssql/src/test/java/io/github/chrislee0/rowbind/mssql/DetailsSplitIterator.java) 复制到应用并调整包名。示例把 Details 中用换行分隔的 `a|/1` 和 `b|/2` 拆成两行，分别写入 Details 和 Path。Details 为空时跳过该行，格式错误时抛异常。
 
@@ -265,14 +265,35 @@ for (int i = 1; i < 38; i++) columns[i] = nvarchar("c" + i, 100);
 columns[38] = nvarcharMax("Details");
 columns[39] = nvarcharMax("Path").constant(null);
 
-RowBindBulkCopy copy = RowBindBulkCopy.into("dbo.ImportItems")
-        .columns(columns).validation(BulkValidation.STRICT);
-long count = copy.transformMapped(DetailsSplitIterator::new).write(pool, file);
+RowBindBulkCopy base = RowBindBulkCopy.into("dbo.ImportItems")
+        .columns(columns)
+        .mapMapped(row -> {
+            if (row[38] != null) row[38] = ((String) row[38]).trim();
+            return row;
+        });
+
+RowBindBulkCopy split = base.transformMapped(DetailsSplitIterator::new)
+        .batchSize(262144)
+        .mapMapped(row -> {
+            row[39] = ((String) row[39]).replace('\\', '/');
+            return row;
+        })
+        .validation(BulkValidation.STRICT);
+long count = split.write(pool, file);
 ```
 
 同一个工厂每次扫描只调用一次。可把 `pool` 换成已有事务的 Connection，把 `file` 换成已配置的 `RowBind.raw(file)`。异步模式在生产线程完成转换，入队时另做快照。返回值和提交窗口按输出行计算，提前读取的行计入源行数。
 
 每条映射输入有独立数组，二进制、日期和时间戳与后续输入隔离。每个输出必须拥有独立数组。示例逐条产生结果，前几条用 `row.clone()`，最后一条直接交出原数组。浅拷贝会共享数组内的可变对象，若要分别修改它们，请先复制相应值。交出后不要再修改输出。普通直接导入仍复用单个数组。
+
+### 2.5 复用配置与升级
+
+`into`、`map`、`transform`、`mapMapped`、`transformMapped` 都返回不可变的 `RowBindBulkCopy`。升级时把保存中间配置的变量类型改为 `RowBindBulkCopy`，重新编译所有调用模块。请接住每次调用的返回值。上例中的 `base` 只清理 Details，`split` 另外做拆行和路径处理。
+
+- 允许在转换前后调用 `columns`、`validation`、`async` 等配置方法。写入前必须声明列，多次声明时以最后一整组为准。变更列顺序后请检查回调中的下标。
+- 原始 `map` 或 `transform` 最多使用一次，且必须是第一个转换阶段。它直接处理 RowView 并替代文件列映射。此时 `columns` 仍定义目标列和最终校验。例如 `RowBindBulkCopy.into("dbo.Ids").map(v -> new Object[]{v.longValue(0)}).columns(bigint("id"))`。
+- 四个并发任务可以共享 `base`，在各自任务中执行 `base.transformMapped(splitterFactory).write(pool, file)`。各任务使用独立文件或读取器、游标和连接。按次创建有状态的迭代器。共享的回调和工厂必须支持并发调用。需要独立取消时为各任务设置独立令牌。
+- 原始转换或外部数组进入首个映射后阶段时会先做快照。后续阶段可以原地修改接管的数组，支持的可变值会在进入下一映射阶段前隔离。不要重复交出同一数组或在回调中缓存全量数据。
 
 ### 驱动调用和缓存
 
