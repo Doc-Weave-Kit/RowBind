@@ -1,6 +1,10 @@
 package io.github.chrislee0.rowbind.mssql;
 
+import io.github.chrislee0.rowbind.ProjectedColumn;
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.Base64;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.CharsetEncoder;
@@ -19,15 +23,45 @@ public final class BulkColumn {
     final int type, precision, scale;
     private final Class<?> valueClass;
     final Charset charset;
+    private final String header;
 
     private BulkColumn(String name, int type, int precision, int scale, Class<?> valueClass, Charset charset) {
+        this(name,type,precision,scale,valueClass,charset,name);
+    }
+
+    private BulkColumn(String name, int type, int precision, int scale, Class<?> valueClass, Charset charset,
+                       String header) {
         if (name == null || name.trim().isEmpty()) throw new IllegalArgumentException("Missing column name");
+        this.header = header;
         this.name = name;
         this.type = type;
         this.precision = precision;
         this.scale = scale;
         this.valueClass = valueClass;
         this.charset = charset;
+    }
+
+    /** File input header. Defaults to the destination name. Ignored for user-produced arrays. */
+    public BulkColumn from(String header) {
+        if (header == null || header.isEmpty()) throw new IllegalArgumentException("Missing source header");
+        return new BulkColumn(name,type,precision,scale,valueClass,charset,header);
+    }
+
+    ProjectedColumn projection() {
+        switch (type) {
+            case Types.DATE:
+                ProjectedColumn.Decoder date = ProjectedColumn.decoder(LocalDate.class);
+                return new ProjectedColumn(header,(text,excel,epoch) ->
+                        Date.valueOf((LocalDate)date.decode(text,excel,epoch)));
+            case Types.TIMESTAMP:
+                ProjectedColumn.Decoder timestamp = ProjectedColumn.decoder(LocalDateTime.class);
+                return new ProjectedColumn(header,(text,excel,epoch) ->
+                        Timestamp.valueOf((LocalDateTime)timestamp.decode(text,excel,epoch)));
+            case Types.VARBINARY:
+                return new ProjectedColumn(header,(text,excel,epoch) -> Base64.getDecoder().decode(text));
+            default:
+                return new ProjectedColumn(header,valueClass);
+        }
     }
 
     public static BulkColumn integer(String name) {

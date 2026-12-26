@@ -72,6 +72,8 @@ final class WriterChecks {
                 ends.add(output.size());
             };
             Session session = new Session();
+            Session direct = new Session();
+            DirectChecks.run(direct.pool,direct.connection);
             check(windows.write(session.pool,rows(input),send) == 5);
             check(output.equals(Arrays.asList(1,2,3,4,5)));
             check(ends.equals(Arrays.asList(2,4,5)));

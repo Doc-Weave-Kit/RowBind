@@ -56,6 +56,7 @@ final class SqlServerChecks {
         }
         try (Connection c = DriverManager.getConnection(url)) {
             roundTrip(c);
+            direct(c);
         }
         for (int workers : new int[]{1,2,4}) {
             ExecutorService pool = Executors.newFixedThreadPool(workers);
@@ -89,6 +90,27 @@ final class SqlServerChecks {
             data.addMappings(copy);
             copy.writeToServer(data);
         }
+    }
+
+    private static void direct(Connection c) throws Exception {
+        Path file = Files.createTempFile("rb-direct-", ".csv");
+        try (Statement s = c.createStatement()) {
+            Files.write(file,Arrays.asList("Owner,Record ID,Due Date","甲,1,2026-12-25T01:02:03.123",
+                    ",2,", "乙,3,2026-12-26"),StandardCharsets.UTF_8);
+            s.execute("CREATE TABLE #rb_file (dueDate datetime2(3), recordId bigint, owner nvarchar(100))");
+            RowBindBulkCopy copy = RowBindBulkCopy.into("#rb_file").columns(bigint("recordId").from("Record ID"),
+                    nvarchar("owner",100).from("Owner"),datetime2("dueDate",3).from("Due Date")).batchSize(2);
+            if (copy.write(c,file) != 3) throw new AssertionError("Direct count");
+            try (ResultSet r = s.executeQuery("SELECT recordId, owner, dueDate FROM #rb_file ORDER BY recordId")) {
+                if (!r.next() || r.getLong(1)!=1 || !"甲".equals(r.getString(2))
+                        || !Timestamp.valueOf("2026-12-25 01:02:03.123").equals(r.getTimestamp(3))
+                        || !r.next() || r.getLong(1)!=2 || r.getString(2)!=null || r.getTimestamp(3)!=null
+                        || !r.next() || r.getLong(1)!=3 || !"乙".equals(r.getString(2))
+                        || !Timestamp.valueOf("2026-12-26 00:00:00").equals(r.getTimestamp(3)) || r.next())
+                    throw new AssertionError("Direct projection or array reuse");
+            }
+            c.rollback();
+        } finally { Files.deleteIfExists(file); }
     }
 
     private static void roundTrip(Connection c) throws SQLException {

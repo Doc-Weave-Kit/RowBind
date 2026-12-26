@@ -4,9 +4,11 @@ import com.microsoft.sqlserver.jdbc.SQLServerBulkCopy;
 import com.microsoft.sqlserver.jdbc.SQLServerBulkCopyOptions;
 import io.github.chrislee0.rowbind.RowBind;
 import io.github.chrislee0.rowbind.RowCursor;
+import io.github.chrislee0.rowbind.RowView;
 
 import javax.sql.DataSource;
 import java.io.IOException;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Arrays;
@@ -86,6 +88,26 @@ public final class RowBindBulkCopy {
     public RowBindBulkCopy commitEvery(long outputRows) {
         if (outputRows < 1) throw new IllegalArgumentException("Expected positive window size");
         return new RowBindBulkCopy(table,schema,batchSize,timeout,tableLock,keepNulls,outputRows,validation);
+    }
+
+    /** Direct file import. Required headers default to destination names unless from() overrides them. */
+    public long write(DataSource pool, Path file) throws IOException, SQLException {
+        return write(pool,RowBind.raw(file));
+    }
+
+    /** Direct file import into a caller-owned connection. */
+    public long write(Connection connection, Path file) throws IOException, SQLException {
+        return write(connection,RowBind.raw(file));
+    }
+
+    /** Use raw reader settings for sheet, header, limits, cancellation and text conversion. */
+    public long write(DataSource pool, RowBind<RowView> reader) throws IOException, SQLException {
+        return write(pool,schema.project(reader));
+    }
+
+    /** Uses the configured raw reader and leaves transaction control to the caller. */
+    public long write(Connection connection, RowBind<RowView> reader) throws IOException, SQLException {
+        return write(connection,schema.project(reader));
     }
 
     public <T> long write(DataSource pool, RowBind<T> reader,
