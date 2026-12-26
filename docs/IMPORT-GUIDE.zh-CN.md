@@ -242,8 +242,27 @@ long count = items.async(256).write(pool, () ->
 - 每次写入新增一个生产线程，负责打开、读取、map、transform 和关闭。传入游标工厂可保证初始化也在生产线程。传入已经打开的游标时，调用方必须立即转交独占使用权。需要自定义线程可用 `async(capacity, threadFactory)` 返回一个尚未启动的线程。调用线程独占连接和 JDBC 对象。
 - 单生产者、单消费者通过 ArrayBlockingQueue 保序传递输出。容量按输出行数计，队列满时生产者等待。另有正在生产、发送和预读的行。每行复制数组，对 byte[]、Date、Timestamp、RowView 做快照。未知对象直接拒绝。禁止并发操作同一 reader、游标或同一个可变值。业务回调不能假设能访问调用线程的 ThreadLocal 或事务。
 - 任一侧失败均终止本次操作。首先发布的异常作为主原因，其他异常尽量保留为 suppressed。生产者的打开 I/O 错误以 UncheckedIOException 传播。调用线程中断会请求取消。生产者在退出前关闭游标，正常结束无需排队等待结束标记。库拥有的活动事务尝试回滚，借来的 Connection 由外部处理。已完成的窗口不会撤销。已进入 commit 或连接断开时要核实实际结果。
-- 队列使用最长 50 ms 的轮询等待。取消时打断生产线程，关闭时最多等 5 秒确认线程退出。超时会报告尚未确认退出，不能立即清理或发布暂存表。无法强行终止忽略中断的回调或驱动 I/O，仍需 JDBC 超时和部署环境支持的取消方案。四个并行导入任务开启异步会额外产生四个生产线程。
+- 队列使用最长 50 ms 的轮询等待。取消时打断生产线程，关闭时默认最多等 5 秒（shutdownTimeout 可配置）确认线程退出。超时会报告尚未确认退出，不能立即清理或发布暂存表。无法强行终止忽略中断的回调或驱动 I/O，仍需 JDBC 超时和部署环境支持的取消方案。四个并行导入任务开启异步会额外产生四个生产线程。
 
 ## 受管执行
 
 参见[免 Profile 的 Spring 配置、文件并发与停机](CONTAINERS.md)。
+
+## 直接投影规则
+
+```java
+RowBindBulkCopy.into("dbo.ImportTemp").columns(
+    bigint("id").from("Record ID","ID").required(),
+    nvarchar("owner",100).trim().emptyAsNull().defaultValue("未知").truncate(),
+    datetime2("due",3).from("Deadline","Due").convert(String::trim).format("dd/MM/yyyy"),
+    bigint("batchId").constant(42L),
+    nvarchar("label",150).computed(row -> row[0]+" / "+row[1])
+).write(pool,file);
+```
+
+按顺序取首个匹配别名，同名列按读取器策略处理。局部文本转换覆盖全局转换，再依次执行类型转换、
+字符串 trim、emptyAsNull、默认值、required 和可选的 nvarchar 截断（保留完整代理对）。
+空单元格本身已解码成 null。常量和默认值使用 JDBC 目标类型。计算列在最后按声明顺序执行，
+只读访问借用数组。自行输出数组时跳过投影规则，用
+`copy.map(row -> new Object[]{row.longValue(0)}).write(pool,file)` 或
+`copy.transform(MyIterator::new).write(pool,file)` 控制全部目标列。

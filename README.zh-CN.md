@@ -43,8 +43,8 @@ class ImportUsers {
         RowBind<User> reader = RowBind.read(path, User.class)
                 .ignoreWhitespace(true)
                 .map("id", "员工编号", "User ID", "ID")
-                .map("name", Duplicate.FIRST, "姓名", "Full Name")
-                .mapPrefix("department", Duplicate.LAST, "部门", "Dept");
+                .map(RowBind.field("name").duplicates(Duplicate.FIRST).from("姓名", "Full Name"))
+                .map(RowBind.field("department").prefix().duplicates(Duplicate.LAST).from("部门", "Dept"));
 
         List<User> preview = reader.read(10);
         return reader.saveBatches(5000, save::accept);
@@ -120,8 +120,8 @@ List<User> sample = book.sheet(2).read(10);
 - 默认按 Java 字段名匹配，可写入私有字段和继承字段，跳过 static、final 和合成字段。需要允许反射访问，直接赋值，不调用 setter。
 - `map("id", "员工编号", "ID")` 优先找“员工编号”，找不到再找“ID”。即使“ID”在更靠左的位置，也以别名声明顺序为准。确定列后不会因某行的单元格为空改读另一列。显式映射必须命中，默认映射未命中时保留字段初始值。整张表没有任何字段命中会报错。
 - 默认忽略大小写，`caseSensitive(true)` 开启区分。用 `ignoreWhitespace(true)` 去掉表头和候选名中的空格、制表符和换行。数据中的文本不受影响。
-- `mapPrefix("name", "姓名")` 匹配以“姓名”开头的表头。全局 `prefix(true)` 对默认字段名也生效。
-- 命中的候选名对应多列时默认报错，包含忽略空白或按前缀匹配后产生的冲突。可全局设置 `duplicates(Duplicate.FIRST)` 或 `duplicates(Duplicate.LAST)`，也可在 `map`、`mapPrefix` 的字段名后传入策略。字段级优先。无关表头或尚未尝试的后备别名重复不会影响当前字段。
+- `map(RowBind.field("name").prefix().from("姓名"))` 匹配以“姓名”开头的表头。全局 `prefix(true)` 对默认字段名也生效。
+- 多列命中同一个候选名时默认报错。使用全局或字段级 `duplicates(Duplicate.FIRST)` 或 `duplicates(Duplicate.LAST)`。
 - 类元数据按 Java 类缓存。每个 reader 缓存最近一次表头对应的列下标、字段和类型转换器。换表时核对列顺序，表头或规则变化时重新建立映射。
 - 跳过所有单元格均为空的数据行。缺失或空单元格保留字段初始值，空格按内容处理。类型转换错误会报告从 1 开始的行号、列号和字段名。
 
@@ -142,17 +142,16 @@ static RowBind<Task> tasks(Path path) {
             .headerRow(3)
             .globalConverter((text, header) ->
                     "ID".equals(header) ? text.replace("#", "").trim() : text.trim())
-            .map("name", String::trim, "负责人", "姓名")
-            .map("due", RowBind.dateFormat("dd/MM/yyyy"),
-                    text -> text.replace("到期=", "").trim(), "截止日期", "到期日")
-            .mapPrefix("updated", Duplicate.LAST, RowBind.dateFormat("yyyy-MM-dd HH:mm"), "更新时间");
+            .map(RowBind.field("name").convert(String::trim).from("负责人", "姓名"))
+            .map(RowBind.field("due").format(RowBind.dateFormat("dd/MM/yyyy")).convert(text -> text.replace("到期=", "").trim()).from("截止日期", "到期日"))
+            .map(RowBind.field("updated").prefix().duplicates(Duplicate.LAST).format(RowBind.dateFormat("yyyy-MM-dd HH:mm")).from("更新时间"));
 }
 ```
 
 - 字段级 `Function<String, String>` 直接接收单元格原始文本。设置了局部转换器的字段只调用局部转换器。例如 `到期=25/12/2026` 先变为 `25/12/2026`，再解析成 LocalDate。
 - 其他字段调用当前 reader 的全局 `BiFunction<String, String, String>`。第一个参数为原始文本，第二个是实际选中列的原始表头，保留大小写、空格和换行。按字段名自动匹配的 `id` 和只指定日期格式的 `updated` 都会使用全局转换器。
 - 空单元格和缺失单元格跳过转换。转换器返回 null 或空字符串时保留字段初始值。转换或解析失败时，异常会带行号、列号、字段名，并保留原始异常。
-- `map` 和 `mapPrefix` 的可选参数依次为重复列策略、DateTimeFormatter、转换器、候选表头。传入格式或转换器后可省略候选表头，此时要求匹配字段名。同一字段重复配置时，最后一次配置替换整条规则。
+- 使用 `RowBind.field("due").format("dd/MM/yyyy").from("Due")` 设置字段规则。
 - `RowBind.dateFormat(pattern)` 在配置时创建严格校验的格式器，支持 `yyyy` 和 `uuuu`。也可直接传入自己的 DateTimeFormatter。支持 LocalDate、LocalTime 和 LocalDateTime，仅含日期的格式映射到 LocalDateTime 时，时间取零点。显式格式对 CSV、XLSX 和 XLSB 的转换结果均按文本解析。若 Excel 存的是日期序列号，省略格式即可按工作簿日期系统自动转换。
 
 `java.util.Date` 支持 DTO 和类型投影。无时区输入默认使用创建 reader 时的 JVM 系统时区，`.timeZone(ZoneId.of("Asia/Shanghai"))` 可覆盖，保留毫秒。Excel 日期使用工作簿的 1900 或 1904 日期系统。详见[转换规则](docs/API.zh-CN.md)。

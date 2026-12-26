@@ -242,8 +242,28 @@ long count = items.async(256).write(pool, () ->
 - One extra thread opens, maps, transforms and closes the source per import. Pass a cursor factory to initialize on that thread. An already-open cursor transfers exclusive ownership. Use `async(capacity, threadFactory)` to supply a new unstarted thread. The calling thread owns JDBC.
 - One producer and one consumer exchange ordered rows through an ArrayBlockingQueue with backpressure. Capacity counts outputs, plus rows being produced, prefetched and sent. The producer copies arrays, byte arrays, Date, Timestamp and borrowed RowView values. Unsupported objects fail. Never share an active reader or mutable input concurrently. Callbacks cannot assume caller ThreadLocal or transaction context.
 - Failure on either side aborts the operation. The first published cause wins, with secondary errors suppressed where possible. Producer open I/O errors use UncheckedIOException. Interrupting the caller requests cancellation. Source close precedes completion and EOF publication cannot block on a full queue. Local transactions attempt rollback. Borrowed connections remain external. Previous commits survive. Reconcile outcomes if commit is already in progress or connectivity fails.
-- Queue waits use 50 ms intervals. Shutdown interrupts the producer and waits up to five seconds for termination. A timeout leaves termination unconfirmed. Do not publish or clean up staging before reconciliation. Uninterruptible user code or blocked JDBC can delay cancellation. Configure supported timeouts. Four parallel async imports use four additional producer threads.
+- Queue waits use 50 ms intervals. Shutdown interrupts the producer and waits up to five seconds by default (shutdownTimeout) for termination. A timeout leaves termination unconfirmed. Do not publish or clean up staging before reconciliation. Uninterruptible user code or blocked JDBC can delay cancellation. Configure supported timeouts. Four parallel async imports use four additional producer threads.
 
 ## Managed execution
 
 See [container setup and shutdown](CONTAINERS.md) for profile-free Spring wiring and bounded file groups.
+
+## Direct projection rules
+
+```java
+RowBindBulkCopy.into("dbo.ImportTemp").columns(
+    bigint("id").from("Record ID","ID").required(),
+    nvarchar("owner",100).trim().emptyAsNull().defaultValue("Unknown").truncate(),
+    datetime2("due",3).from("Deadline","Due").convert(String::trim).format("dd/MM/yyyy"),
+    bigint("batchId").constant(42L),
+    nvarchar("label",150).computed(row -> row[0]+" / "+row[1])
+).write(pool,file);
+```
+
+First matching alias wins. Duplicates follow reader policy. Local text conversion
+overrides global, then typed decoding, string trim, emptyAsNull, typed default,
+required and optional UTF-16-safe nvarchar truncation run in order. Supply JDBC
+values for defaults and constants. Blank source cells already decode as null.
+Computed columns run last in declaration order with a borrowed read-only array.
+Explicit arrays bypass these rules. Use `copy.map(row -> new Object[]{row.longValue(0)}).write(pool,file)`
+or `copy.transform(MyIterator::new).write(pool,file)` to control all output columns.

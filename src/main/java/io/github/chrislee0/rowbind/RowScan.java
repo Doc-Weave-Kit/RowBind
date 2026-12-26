@@ -176,7 +176,7 @@ final class RowScan<T> {
         if (policy == ErrorPolicy.FAIL_FAST || (threshold > 0 && errors >= threshold))
             throw new IllegalArgumentException("Row " + row + ", column " + (col+1) + ", field " + field + ": invalid value",cause);
         if (samples.size() < retention)
-            samples.add(new RowError(sheet,header.get(col),field,text,row,col+1,cause));
+            samples.add(new RowError(sheet,col < 0 ? field : header.get(col),field,text,row,col+1,cause));
     }
     void complete() {
         if (buffer == null) throw new IllegalArgumentException("Missing header row " + headerRow);

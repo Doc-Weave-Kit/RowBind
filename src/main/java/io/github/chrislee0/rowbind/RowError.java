@@ -10,7 +10,7 @@ public final class RowError {
         this.sheet=sheet;
         this.header=header;
         this.field=field;
-        this.raw=raw.substring(0,Math.min(raw.length(),128));
+        this.raw=raw==null ? null : raw.substring(0,Math.min(raw.length(),128));
         this.row=row;
         this.column=column;
         this.cause=cause;

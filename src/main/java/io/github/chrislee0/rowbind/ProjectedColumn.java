@@ -11,6 +11,11 @@ public final class ProjectedColumn {
         Object decode(String text, boolean excel, boolean date1904);
     }
 
+    final String[] aliases;
+    final Function<String,String> converter;
+    final java.time.format.DateTimeFormatter format;
+    final Function<Object[],Object> compute;
+    final Function<Object,Object> normalize;
     final String header;
     final Decoder decoder;
     final Class<?> type;
@@ -31,6 +36,23 @@ public final class ProjectedColumn {
     }
 
     ProjectedColumn(String header, Class<?> type, Decoder decoder, Function<Object,Object> finish) {
+        this(header,type,decoder,finish,new String[]{header},null,null,null,null);
+    }
+
+    public ProjectedColumn configure(String[] aliases, Function<String,String> converter,
+            java.time.format.DateTimeFormatter format, Function<Object[],Object> compute,
+            Function<Object,Object> normalize) {
+        return new ProjectedColumn(header,type,decoder,finish,aliases,converter,format,compute,normalize);
+    }
+
+    private ProjectedColumn(String header, Class<?> type, Decoder decoder, Function<Object,Object> finish,
+            String[] aliases, Function<String,String> converter, java.time.format.DateTimeFormatter format,
+            Function<Object[],Object> compute, Function<Object,Object> normalize) {
+        this.aliases = aliases.clone();
+        this.converter = converter;
+        this.format = format;
+        this.compute = compute;
+        this.normalize = normalize;
         this.finish = finish;
         if (header == null || header.isEmpty()) throw new IllegalArgumentException("Missing projected header");
         this.header = header;

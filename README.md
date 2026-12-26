@@ -43,8 +43,8 @@ class ImportUsers {
         RowBind<User> reader = RowBind.read(path, User.class)
                 .ignoreWhitespace(true)
                 .map("id", "User ID", "Employee ID", "ID")
-                .map("name", Duplicate.FIRST, "Full Name", "Name")
-                .mapPrefix("department", Duplicate.LAST, "Department", "Dept");
+                .map(RowBind.field("name").duplicates(Duplicate.FIRST).from("Full Name", "Name"))
+                .map(RowBind.field("department").prefix().duplicates(Duplicate.LAST).from("Department", "Dept"));
 
         List<User> preview = reader.read(10);
         return reader.saveBatches(5000, save::accept);
@@ -120,8 +120,8 @@ Indices start at zero in workbook order, including hidden worksheets and skippin
 - Writable instance fields, including inherited and private fields, match by Java field name by default. Static, final and synthetic fields are skipped. Reflective access must be permitted. Setters are not called.
 - `map("id", "Employee ID", "ID")` replaces the default for `id`. The first alias present wins, even if another alias is farther left. Empty cells never trigger a per-row fallback. Explicit mappings are required. Unmatched implicit fields retain their defaults. A header with no matches is an error.
 - Matching is case-insensitive by default. `caseSensitive(true)` enables exact case. `ignoreWhitespace(true)` removes whitespace, including spaces, tabs and line breaks, from both headers and aliases. Data strings are unchanged.
-- `mapPrefix("name", "User")` matches headers beginning with User. `prefix(true)` enables prefix matching globally, including implicit field names.
-- Multiple columns matching the winning alias fail by default, including normalized or prefix collisions. Use `duplicates(Duplicate.FIRST)` or `duplicates(Duplicate.LAST)` globally, or pass the policy after a field name in `map` or `mapPrefix`. The per-field policy wins. Unused headers and lower-priority aliases do not cause conflicts.
+- `map(RowBind.field("name").prefix().from("User"))` matches headers beginning with User. `prefix(true)` enables prefix matching globally, including implicit field names.
+- Multiple columns matching the winning alias fail by default, including normalized or prefix collisions. Use `duplicates(Duplicate.FIRST)` or `duplicates(Duplicate.LAST)` globally. Override it with field.duplicates(...).
 - DTO metadata is cached per class. Each reader caches the last compiled header layout, including column indices, fields and decoders. A different header order or changed matching rule triggers recompilation.
 - All-empty data records are skipped. Missing or empty cells preserve field initializers. Spaces count as content. Conversion failures report a one-based row, column and field name.
 
@@ -142,17 +142,16 @@ static RowBind<Task> tasks(Path path) {
             .headerRow(3)
             .globalConverter((text, header) ->
                     "ID".equals(header) ? text.replace("#", "").trim() : text.trim())
-            .map("name", String::trim, "Owner", "Name")
-            .map("due", RowBind.dateFormat("dd/MM/yyyy"),
-                    text -> text.replace("Due=", "").trim(), "Deadline", "Due Date")
-            .mapPrefix("updated", Duplicate.LAST, RowBind.dateFormat("yyyy-MM-dd HH:mm"), "Updated");
+            .map(RowBind.field("name").convert(String::trim).from("Owner", "Name"))
+            .map(RowBind.field("due").format(RowBind.dateFormat("dd/MM/yyyy")).convert(text -> text.replace("Due=", "").trim()).from("Deadline", "Due Date"))
+            .map(RowBind.field("updated").prefix().duplicates(Duplicate.LAST).format(RowBind.dateFormat("yyyy-MM-dd HH:mm")).from("Updated"));
 }
 ```
 
 - A field-level `Function<String, String>` receives the raw cell text. It replaces the global converter entirely. For example, `Due=25/12/2026` becomes `25/12/2026` before parsing as a LocalDate.
 - Otherwise the reader's global `BiFunction<String, String, String>` receives the raw text and the actual selected header, preserving its case, spaces and line breaks. This applies to implicit mappings such as `id` and fields with only a date format, such as `updated`.
 - Missing and empty input cells skip conversion. Returning null or an empty string keeps the field initializer. Conversion and parsing exceptions include row, column and field, with the original cause attached.
-- Both `map` and `mapPrefix` take optional arguments in this order — duplicate policy, DateTimeFormatter, converter, then aliases. With a converter or format but no aliases, the field name is the required header. Repeating a mapping replaces the entire rule.
+- Use `RowBind.field("due").format("dd/MM/yyyy").from("Due")` for field-specific rules.
 - `RowBind.dateFormat(pattern)` creates a strict formatter once, accepting `yyyy` and `uuuu`. You can also pass your own DateTimeFormatter. Formats apply to LocalDate, LocalTime and LocalDateTime. A date alone maps to midnight for LocalDateTime. An explicit format parses the converted text in CSV, XLSX and XLSB. For Excel serial dates, omit the format to use automatic epoch conversion.
 
 DTOs and typed projections support `java.util.Date` at millisecond precision. Local input uses the JVM system zone when the reader is created. Override with `.timeZone(ZoneId.of("Asia/Shanghai"))`. Excel serials follow workbook epochs. See [conversion rules](docs/API.md).

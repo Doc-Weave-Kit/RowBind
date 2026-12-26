@@ -15,6 +15,9 @@ import java.sql.Date;
 import java.sql.Timestamp;
 import java.sql.Types;
 import java.util.Objects;
+import java.util.function.*;
+import java.time.format.DateTimeFormatter;
+import io.github.chrislee0.rowbind.RowBind;
 
 /** Immutable metadata. Use the destination column name for ordinal-to-name mappings. */
 public final class BulkColumn {
@@ -23,16 +26,37 @@ public final class BulkColumn {
     final int type, precision, scale;
     private final Class<?> valueClass;
     final Charset charset;
-    private final String header;
+    private final Rule rule;
+
+    private static final class Rule {
+        String[] aliases;
+        Function<String,String> converter;
+        DateTimeFormatter format;
+        Function<Object[],Object> compute;
+        Object fallback;
+        boolean trim, required, truncate, emptyAsNull;
+        Rule(String name) { aliases = new String[]{name}; }
+        Rule(Rule r) {
+            aliases = r.aliases;
+            converter = r.converter;
+            format = r.format;
+            compute = r.compute;
+            fallback = r.fallback;
+            trim = r.trim;
+            required = r.required;
+            truncate = r.truncate;
+            emptyAsNull = r.emptyAsNull;
+        }
+    }
 
     private BulkColumn(String name, int type, int precision, int scale, Class<?> valueClass, Charset charset) {
-        this(name,type,precision,scale,valueClass,charset,name);
+        this(name,type,precision,scale,valueClass,charset,new Rule(name));
     }
 
     private BulkColumn(String name, int type, int precision, int scale, Class<?> valueClass, Charset charset,
-                       String header) {
+                       Rule rule) {
         if (name == null || name.trim().isEmpty()) throw new IllegalArgumentException("Missing column name");
-        this.header = header;
+        this.rule = rule;
         this.name = name;
         this.type = type;
         this.precision = precision;
@@ -41,13 +65,61 @@ public final class BulkColumn {
         this.charset = charset;
     }
 
-    /** File input header. Defaults to the destination name. Ignored for user-produced arrays. */
-    public BulkColumn from(String header) {
-        if (header == null || header.isEmpty()) throw new IllegalArgumentException("Missing source header");
-        return new BulkColumn(name,type,precision,scale,valueClass,charset,header);
+    private BulkColumn with(Consumer<Rule> change) {
+        Rule copy = new Rule(rule);
+        change.accept(copy);
+        return new BulkColumn(name,type,precision,scale,valueClass,charset,copy);
+    }
+
+    public BulkColumn from(String... headers) {
+        if (headers == null || headers.length == 0) throw new IllegalArgumentException("Missing source header");
+        for (String h : headers) if (h == null || h.isEmpty()) throw new IllegalArgumentException("Missing source header");
+        return with(r -> { r.aliases = headers.clone(); r.compute = null; });
+    }
+
+    public BulkColumn convert(Function<String,String> converter) {
+        return with(r -> r.converter = Objects.requireNonNull(converter));
+    }
+    public BulkColumn format(String pattern) { return format(RowBind.dateFormat(pattern)); }
+    public BulkColumn format(DateTimeFormatter format) {
+        if (type != Types.TIMESTAMP && type != Types.DATE) throw new IllegalArgumentException("Expected a date column");
+        return with(r -> r.format = Objects.requireNonNull(format));
+    }
+    public BulkColumn computed(Function<Object[],Object> fn) { return with(r -> r.compute = Objects.requireNonNull(fn)); }
+    public BulkColumn constant(Object value) { return computed(row -> value); }
+    public BulkColumn defaultValue(Object value) { return with(r -> r.fallback = value); }
+    public BulkColumn trim() { return with(r -> r.trim = true); }
+    public BulkColumn required() { return with(r -> r.required = true); }
+    public BulkColumn emptyAsNull() { return with(r -> r.emptyAsNull = true); }
+    public BulkColumn truncate() {
+        if (type != Types.NVARCHAR) throw new IllegalArgumentException("Automatic truncation requires nvarchar");
+        return with(r -> r.truncate = true);
+    }
+
+    private Object normalize(Object value) {
+        if (value instanceof String) {
+            String text = (String)value;
+            if (rule.trim) text = text.trim();
+            value = text.isEmpty() && rule.emptyAsNull ? null : text;
+        }
+        if (value == null) value = rule.fallback;
+        if (rule.required && value == null) throw new IllegalArgumentException("Missing "+name);
+        if (value != null && rule.truncate && ((String)value).length() > precision) {
+            String text = (String)value;
+            int end = Character.isHighSurrogate(text.charAt(precision-1)) ? precision-1 : precision;
+            return text.substring(0,end);
+        }
+        return value;
     }
 
     ProjectedColumn projection() {
+        boolean normalize = rule.trim || rule.required || rule.fallback != null || rule.truncate || rule.emptyAsNull;
+        return baseProjection().configure(rule.aliases,rule.converter,rule.format,rule.compute,
+                normalize ? this::normalize : null);
+    }
+
+    private ProjectedColumn baseProjection() {
+        String header = name;
         switch (type) {
             case Types.DATE:
                 return new ProjectedColumn(header,LocalDate.class,value -> Date.valueOf((LocalDate)value));

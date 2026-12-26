@@ -154,6 +154,36 @@ public final class RowBindBulkCopy {
         return new RowBindBulkCopy(table,schema,batchSize,timeout,tableLock,keepNulls,outputRows,validation,capacity,config);
     }
 
+    public Source map(Function<RowView,Object[]> mapper) {
+        Objects.requireNonNull(mapper);
+        return new Source(reader -> reader.cursor().map(mapper));
+    }
+
+    public Source transform(Function<java.util.Iterator<RowView>,java.util.Iterator<Object[]>> transform) {
+        Objects.requireNonNull(transform);
+        return new Source(reader -> reader.cursor().transform(transform));
+    }
+
+    @FunctionalInterface
+    private interface Open { RowCursor<Object[]> read(RowBind<RowView> reader) throws IOException; }
+
+    public final class Source {
+        private final Open open;
+        private Source(Open open) { this.open = open; }
+        public long write(DataSource pool, Path path) throws IOException, SQLException {
+            return write(pool,RowBind.raw(path));
+        }
+        public long write(Connection connection, Path path) throws IOException, SQLException {
+            return write(connection,RowBind.raw(path));
+        }
+        public long write(DataSource pool, RowBind<RowView> reader) throws IOException, SQLException {
+            return RowBindBulkCopy.this.write(pool,() -> open.read(reader));
+        }
+        public long write(Connection connection, RowBind<RowView> reader) throws IOException, SQLException {
+            return RowBindBulkCopy.this.write(connection,() -> open.read(reader));
+        }
+    }
+
     /** Direct file import. Required headers default to destination names unless from() overrides them. */
     public long write(DataSource pool, Path file) throws IOException, SQLException {
         return write(pool,RowBind.raw(file));

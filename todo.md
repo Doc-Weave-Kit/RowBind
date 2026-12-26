@@ -13,9 +13,6 @@ See [measurements](benchmarks/README.md) and [integration status](docs/STREAMING
 
 ## P0 — common APIs
 
-- [ ] Replace the map/mapPrefix overload family with one fluent field specification for aliases, prefix matching, conversion and formatting. Unify DTO, raw and Object[] entry points across preview, cursor and batch reads.
-- [ ] Add writer.map(...).write(...) and writer.transform(...).write(...) shortcuts over the existing cursor pipeline. Preserve lazy one-to-one and one-to-many iteration, cancellation and cursor ownership.
-- [ ] Extend BulkColumn.from(...) to ordered aliases with explicit ambiguity rules. Add per-column format(...) and convert(...) using the shared conversion plan.
 - [ ] Add a report-returning terminal covering synchronous factory-open and producer startup failures as well as the existing onReport delivery.
 
 ## P0 — throughput and allocation
@@ -27,16 +24,15 @@ See [measurements](benchmarks/README.md) and [integration status](docs/STREAMING
 
 ## P1 — concurrency and ownership
 
-- [ ] Make reader admission atomic and reject configuration changes while active. Separate immutable reusable read configurations from per-file mutable sessions and test concurrent reuse.
+- [ ] Separate immutable reusable read configurations from per-file mutable sessions and test concurrent reuse.
 - [ ] Document and stress pool starvation and lock cycles. Cover producers acquiring a second connection, database locks across queue waits, application locks held while joining and jobs awaiting children in the same saturated executor. Keep admission within connection and worker budgets.
 - [ ] Define propagation and cleanup of MDC, user context and ThreadLocal state. Never transfer Spring transaction state or JDBC connections to a producer. Test class-loader release on redeploy and cleanup on interrupted or exceptional exits.
 - [ ] Specify snapshot ownership for nested arrays, mutable custom values and reused row views. Reject unsafe values or require explicit copiers. Test mutation after enqueue and reuse after cancellation.
 
 ## P1 — everyday workflows
 
-- [ ] Support constant importDate/batchId and computed columns, defaultValue, required, trim, emptyAsNull and opt-in truncate. Define operation order and validation interactions.
 - [ ] Add lazy filter, flatMap and Java 8 mapMulti conveniences alongside transform. Test zero, one and many outputs without per-row collections.
-- [ ] Add first(), preview(n), headers() and sheetNames() shortcuts. Define File and InputStream overloads, close ownership, repeatability and temporary-file cleanup on every exit.
+- [ ] Add headers() and sheetNames() shortcuts. Define File and InputStream overloads, close ownership, repeatability and temporary-file cleanup on every exit.
 - [ ] Separate read, transform, driver and committed progress. Include source file, sheet, input row, split ordinal and destination column in actionable diagnostics.
 
 ## P1 — measured hot paths

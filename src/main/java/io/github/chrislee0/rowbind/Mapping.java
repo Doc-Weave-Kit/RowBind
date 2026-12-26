@@ -282,43 +282,61 @@ final class Mapping<T> {
     }
 
     Plan<Object[]> project(List<String> header, ProjectedColumn[] fields) {
+        return project(header,fields,false);
+    }
+
+    Plan<Object[]> project(List<String> header, ProjectedColumn[] fields, boolean owned) {
         List<String> names = normalized(header);
         int[] slots = new int[header.size()];
         int[] indices = new int[fields.length];
         int width = 1;
         for (int i = 0; i < fields.length; i++) {
             String name = fields[i].header;
-            if (fields[i].type == java.util.Date.class)
-                fields[i] = new ProjectedColumn(name,java.util.Date.class,Values.decoder(java.util.Date.class,null,zone)::decode,fields[i].finish);
-            int index = find(names,new Rule(null,false,new String[]{name},null,null));
+            if (fields[i].compute != null) { indices[i] = -1; continue; }
+            int index = find(names,new Rule(null,false,fields[i].aliases,null,null));
             if (index < 0) throw new IllegalArgumentException("No header for " + name);
             if (slots[index] == 0) slots[index] = width++;
             indices[i] = index;
         }
-        return new ArrayPlan(slots,width,indices,fields,header,globalConverter,zone);
+        return new ArrayPlan(slots,width,indices,fields,header,globalConverter,zone,owned);
     }
 
     private static final class ArrayPlan extends Plan<Object[]> {
         private final Object[] output;
+        private final boolean owned;
         private final int[] indices, inputs;
         private final ProjectedColumn[] fields;
-        private final List<String> header;
-        private final BiFunction<String,String,String> converter;
+        private final Function<String,String>[] converters;
+        private final ProjectedColumn.Decoder[] decoders;
+        private final int[] computed;
+
+        @SuppressWarnings("unchecked")
 
         ArrayPlan(int[] slots, int width, int[] indices, ProjectedColumn[] fields, List<String> header,
-                  BiFunction<String,String,String> converter,ZoneId zone) {
+                  BiFunction<String,String,String> converter,ZoneId zone,boolean owned) {
             super(slots,width,zone);
+            this.owned = owned;
             this.indices = indices;
             this.fields = fields;
-            this.header = header;
-            this.converter = converter;
+            converters = new Function[fields.length];
+            decoders = new ProjectedColumn.Decoder[fields.length];
+            int[] virtual = new int[fields.length];
+            int size = 0;
             output = new Object[fields.length];
             inputs = new int[fields.length];
             for (int i = 0; i < fields.length; i++) {
+                if (indices[i] < 0) { virtual[size++] = i; continue; }
                 inputs[i] = slots[indices[i]];
+                ProjectedColumn field = fields[i];
+                String actual = header.get(indices[i]);
+                converters[i] = field.converter != null ? field.converter :
+                        converter == null ? null : value -> converter.apply(value,actual);
                 Class<?> type = fields[i].type;
-                require(inputs[i],converter == null ? RowBuffer.mode(type) : RowBuffer.TEXT);
+                decoders[i] = field.format != null || type == java.util.Date.class
+                        ? FixedDates.decoder(type,field.format,zone,converters[i] != null)::decode : field.decoder;
+                require(inputs[i],converters[i] == null && field.format == null ? RowBuffer.mode(type) : RowBuffer.TEXT);
             }
+            computed = Arrays.copyOf(virtual,size);
         }
 
         @Override Object[] bind(long row, RowBuffer buffer, boolean excel, boolean date1904,
@@ -326,16 +344,18 @@ final class Mapping<T> {
             for (int i = 0; i < fields.length; i++) {
                 if ((i & 63) == 63) scan.checkpoint();
                 int slot = inputs[i];
+                if (slot == 0) { output[i] = null; continue; }
                 String text = buffer.text[slot];
                 output[i] = null;
                 try {
                     if (buffer.tag(slot) > RowBuffer.TEXT) {
                         output[i] = buffer.nativeValue(slot,fields[i].type,date1904,zone);
                     } else if (text != null) {
-                        if (converter != null) text = converter.apply(text,header.get(indices[i]));
-                        if (text != null && !text.isEmpty()) output[i] = fields[i].decoder.decode(text,excel,date1904);
+                        if (converters[i] != null) text = converters[i].apply(text);
+                        if (text != null && !text.isEmpty()) output[i] = decoders[i].decode(text,excel,date1904);
                     }
                     if (output[i] != null && fields[i].finish != null) output[i] = fields[i].finish.apply(output[i]);
+                    if (fields[i].normalize != null) output[i] = fields[i].normalize.apply(output[i]);
                 } catch (RuntimeException failure) {
                     output[i] = null;
                     scan.error(row,indices[i],fields[i].header,buffer.diagnostic(slot),failure);
@@ -343,7 +363,18 @@ final class Mapping<T> {
                         return null;
                 }
             }
-            return output;
+            for (int i : computed) {
+                ProjectedColumn field = fields[i];
+                try {
+                    Object value = field.compute.apply(output);
+                    output[i] = field.normalize == null ? value : field.normalize.apply(value);
+                } catch (RuntimeException e) {
+                    scan.error(row,-1,field.header,null,e);
+                    if (scan.policy == RowBind.ErrorPolicy.COLLECT || scan.policy == RowBind.ErrorPolicy.SKIP_ROW)
+                        return null;
+                }
+            }
+            return owned ? output.clone() : output;
         }
     }
 

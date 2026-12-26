@@ -110,7 +110,7 @@ public final class RowBindTest {
         }
         write(csv,"date\n#29/02/2024\n");
         eq(java.time.Instant.parse("2024-02-29T00:00:00Z"),RowBind.read(csv,Legacy.class).timeZone(java.time.ZoneOffset.UTC)
-                .map("date",dateFormat("dd/MM/yyyy"),v -> v.substring(1)).read(1).get(0).date.toInstant());
+                .map(RowBind.field("date").format(dateFormat("dd/MM/yyyy")).convert(v -> v.substring(1))).read(1).get(0).date.toInstant());
         Fixtures.workbook(xlsx,3,false);
         BinaryFixtures.workbook(xlsb,3,false);
         for (Path file : Arrays.asList(xlsx,xlsb)) {
@@ -132,20 +132,20 @@ public final class RowBindTest {
             for (String suffix : new String[]{""," HH:mm"," HH:mm:ss"," HH:mm:ss.SSS"}) {
                 DateTimeFormatter format = dateFormat(day+suffix);
                 write(csv,"date\n"+time.format(format)+"\n");
-                RowBind<Item> direct = RowBind.read(csv,Item.class).map("date",format);
+                RowBind<Item> direct = RowBind.read(csv,Item.class).map(RowBind.field("date").format(format));
                 LocalDateTime parsed = direct.read(1).get(0).date;
-                eq(RowBind.read(csv,Item.class).map("date",format,v -> v).read(1).get(0).date,parsed);
+                eq(RowBind.read(csv,Item.class).map(RowBind.field("date").format(format).convert(v -> v)).read(1).get(0).date,parsed);
                 eq(time.format(format),parsed.format(format));
             }
         }
         for (String invalid : Arrays.asList("29/02/2025","01/01/0000","01-01-2026","29/02/2024x")) {
             write(csv,"date\n"+invalid+"\n");
             expect(IllegalArgumentException.class,() -> RowBind.read(csv,Item.class)
-                    .map("date",dateFormat("dd/MM/yyyy")).read(1),"Row 2");
+                    .map(RowBind.field("date").format(dateFormat("dd/MM/yyyy"))).read(1),"Row 2");
         }
         write(csv,"date\n20240229 23:58:42.123\n");
         eq(time.toInstant(java.time.ZoneOffset.UTC),RowBind.read(csv,Legacy.class)
-                .timeZone(java.time.ZoneOffset.UTC).map("date",dateFormat("yyyyMMdd HH:mm:ss.SSS"))
+                .timeZone(java.time.ZoneOffset.UTC).map(RowBind.field("date").format(dateFormat("yyyyMMdd HH:mm:ss.SSS")))
                 .read(1).get(0).date.toInstant());
     }
 
@@ -496,7 +496,7 @@ public final class RowBindTest {
         eq(3L,typed.report().samples.get(0).row);
         eq("bad",typed.report().samples.get(0).raw);
         eq(0L,typed.errorPolicy(RowBind.ErrorPolicy.USE_DEFAULT).readAll().get(1).id);
-        eq(null,RowBind.read(csv,Item.class).map("name",v -> { throw new IllegalArgumentException(); })
+        eq(null,RowBind.read(csv,Item.class).map(RowBind.field("name").convert(v -> { throw new IllegalArgumentException(); }))
                 .errorPolicy(RowBind.ErrorPolicy.USE_NULL).read(1).get(0).name);
         expect(IllegalArgumentException.class,typed.errorLimits(0,1)::readAll,"Row 3");
         expect(IOException.class,RowBind.raw(csv).limits(new ReadLimits(1,32,256,20,1000,0))::readAll,"Column limit");
@@ -577,7 +577,7 @@ public final class RowBindTest {
     private static void projection(Path file) throws Exception {
         RowBind<Item> reader = RowBind.read(file, Item.class)
                 .map("id", "key")
-                .map("name", v -> "id-" + v, "key");
+                .map(RowBind.field("name").convert(v -> "id-" + v).from("key"));
         write(file, "ignored,key,extra\r\nx,1,\r\nonly ignored\r\n,,\r\n,,\"\"\r\n"
                 + "\"a\"\"b\",2\r\n,,\"\"\"\"\r\n,,\"line\nbreak\"\r\n,3");
         List<Item> rows = reader.readAll();
@@ -621,15 +621,15 @@ public final class RowBindTest {
     private static void mappings(Path file) throws Exception {
         write(file, "fallback,FALLBACK,\"User \nName (EN)\",ID\nwrong,wrong2,right,3");
         RowBind<Item> reader = RowBind.read(file, Item.class)
-                .ignoreWhitespace(true).mapPrefix("name", "missing", "user name", "fallback");
+                .ignoreWhitespace(true).map(RowBind.field("name").prefix().from("missing", "user name", "fallback"));
         eq("right", reader.readAll().get(0).name);
         eq("right", reader.readAll().get(0).name);
         eq("wrong", reader.caseSensitive(true).readAll().get(0).name);
         reader.caseSensitive(false).ignoreWhitespace(false);
         expect(IllegalArgumentException.class, reader::readAll, "columns 1 and 2");
         eq("wrong2", reader.duplicates(LAST).readAll().get(0).name);
-        eq("wrong", reader.map("name", FIRST, "fallback").readAll().get(0).name);
-        eq("wrong2", reader.map("name", LAST, "fallback").readAll().get(0).name);
+        eq("wrong", reader.map(RowBind.field("name").duplicates(FIRST).from("fallback")).readAll().get(0).name);
+        eq("wrong2", reader.map(RowBind.field("name").duplicates(LAST).from("fallback")).readAll().get(0).name);
         expect(IllegalArgumentException.class, () -> reader.map("xyz", "header"), "Unknown");
         expect(IllegalArgumentException.class, () -> reader.map("name", "absent").readAll(), "No header");
 
@@ -651,13 +651,13 @@ public final class RowBindTest {
                 + " #42 ,D=29/02/2024,20241201,19.05,  Chris  ,ignored\n");
         List<String> seen = new ArrayList<>();
         RowBind<Event> reader = RowBind.read(file, Event.class).headerRow(3)
-                .map("due", dateFormat("dd/MM/yyyy"), text -> {
+                .map(RowBind.field("due").format(dateFormat("dd/MM/yyyy")).convert(text -> {
                     eq("D=29/02/2024", text);
                     return text.substring(2);
-                }, "Deadline", "Due")
-                .map("created", dateFormat("uuuuMMdd"))
-                .map("start", dateFormat("HH.mm"))
-                .map("name", String::trim)
+                }).from("Deadline", "Due"))
+                .map(RowBind.field("created").format(dateFormat("uuuuMMdd")))
+                .map(RowBind.field("start").format(dateFormat("HH.mm")))
+                .map(RowBind.field("name").convert(String::trim))
                 .globalConverter((text, header) -> {
                     seen.add(header);
                     if ("ID".equals(header)) {
@@ -678,7 +678,7 @@ public final class RowBindTest {
 
         write(file, "Due (old),\" DUE\n (New)\",Name\nbad,value=31/12/2026,abc");
         RowBind<Event> mixed = RowBind.read(file, Event.class).ignoreWhitespace(true)
-                .mapPrefix("due", LAST, dateFormat("dd/MM/yyyy"), "due")
+                .map(RowBind.field("due").prefix().duplicates(LAST).format(dateFormat("dd/MM/yyyy")).from("due"))
                 .globalConverter((text, header) -> {
                     if ("Name".equals(header)) return "global-" + text;
                     eq(" DUE\n (New)", header);
@@ -687,28 +687,28 @@ public final class RowBindTest {
         Event first = mixed.read(1).get(0);
         eq(LocalDate.of(2026, 12, 31), first.due);
         eq("global-abc", first.name);
-        mixed.mapPrefix("due", LAST, dateFormat("yyyyMMdd"), text -> "20240229", "Due");
+        mixed.map(RowBind.field("due").prefix().duplicates(LAST).format(dateFormat("yyyyMMdd")).convert(text -> "20240229").from("Due"));
         mixed.globalConverter((text, header) -> {
             eq("Name", header);
             return "new-" + text;
         });
         eq("new-abc", mixed.read(1).get(0).name);
         eq(LocalDate.of(2024, 2, 29), mixed.read(1).get(0).due);
-        eq("initial", mixed.map("name", text -> null).read(1).get(0).name);
-        eq("initial", mixed.map("name", text -> "").read(1).get(0).name);
-        mixed.map("name", text -> { throw new IllegalStateException("bad name"); });
+        eq("initial", mixed.map(RowBind.field("name").convert(text -> null)).read(1).get(0).name);
+        eq("initial", mixed.map(RowBind.field("name").convert(text -> "")).read(1).get(0).name);
+        mixed.map(RowBind.field("name").convert(text -> { throw new IllegalStateException("bad name"); }));
         expect(IllegalArgumentException.class, mixed::readAll, "Row 2, column 3, field name");
         write(file, "Name\nabc");
         RowBind<Event> cached = RowBind.read(file, Event.class);
         eq("abc", cached.readAll().get(0).name);
         eq("ABC", cached.globalConverter((v, h) -> v.toUpperCase()).readAll().get(0).name);
         eq("abc!", cached.globalConverter((v, h) -> v + "!").readAll().get(0).name);
-        expect(IllegalArgumentException.class, () -> cached.map("name", dateFormat("yyyy")).readAll(), "Date format");
+        expect(IllegalArgumentException.class, () -> cached.map(RowBind.field("name").format(dateFormat("yyyy"))).readAll(), "Date format");
 
         write(file, "due,created\n20260229,2026/12/01 09:14");
         RowBind<Event> dates = RowBind.read(file, Event.class)
-                .map("due", dateFormat("yyyyMMdd"))
-                .map("created", DateTimeFormatter.ofPattern("uuuu/MM/dd HH:mm"));
+                .map(RowBind.field("due").format(dateFormat("yyyyMMdd")))
+                .map(RowBind.field("created").format(DateTimeFormatter.ofPattern("uuuu/MM/dd HH:mm")));
         expect(IllegalArgumentException.class, dates::readAll, "Row 2, column 1, field due");
         write(file, "due,created\n20260228,2026/12/01 09:14");
         eq(LocalDateTime.of(2026, 12, 1, 9, 14), dates.readAll().get(0).created);
@@ -759,10 +759,10 @@ public final class RowBindTest {
         Fixtures.workbook(file, 10, true);
         eq(LocalDateTime.of(1904, 3, 2, 12, 0), r.sheet(1).read(1).get(0).date);
         RowBind<Event> book = RowBind.read(file, Event.class).sheet("明细").allowFormulas(true)
-                .map("due", dateFormat("dd-MM-yyyy"), v -> {
+                .map(RowBind.field("due").format(dateFormat("dd-MM-yyyy")).convert(v -> {
                     eq("61.5", v);
                     return "25-12-2026";
-                }, "date")
+                }).from("date"))
                 .globalConverter((v, h) -> {
                     if ("date".equals(h)) throw new AssertionError("Local converter should win");
                     return v;
@@ -892,7 +892,7 @@ public final class RowBindTest {
         Fixtures.workbook(file,3,false,prefix+"9223372036854775808"+suffix);
         expect(IllegalArgumentException.class,() -> RowBind.read(file,Base.class).sheet(1).read(1),"column 27");
         Fixtures.workbook(file,3,false,prefix+"123"+suffix);
-        eq(124L,RowBind.read(file,Base.class).sheet(1).map("id",v -> "124","ID").read(1).get(0).id);
+        eq(124L,RowBind.read(file,Base.class).sheet(1).map(RowBind.field("id").convert(v -> "124").from("ID")).read(1).get(0).id);
     }
 
     static class Floating { double id; }
@@ -944,10 +944,10 @@ public final class RowBindTest {
         eq("128", numeric.report().samples.get(0).raw);
         eq(300, numeric.errorPolicy(RowBind.ErrorPolicy.USE_DEFAULT).readAll().size());
         // One textual consumer of the same column disables the integer shortcut for that slot.
-        RowBind<Item> mixed = RowBind.read(file, Item.class).map("name", v -> "id-" + v, "id");
+        RowBind<Item> mixed = RowBind.read(file, Item.class).map(RowBind.field("name").convert(v -> "id-" + v).from("id"));
         eq("id-2", mixed.read(2).get(1).name);
         eq(2L, mixed.read(2).get(1).id);
-        eq(11L, RowBind.read(file, Base.class).map("id", v -> v + "1").read(1).get(0).id);
+        eq(11L, RowBind.read(file, Base.class).map(RowBind.field("id").convert(v -> v + "1")).read(1).get(0).id);
         eq("2", RowBind.raw(file).read(2).get(1).text(0));
         double[] ids = {9007199254740991d,-9007199254740991d,0d,1.25,9007199254740992d};
         BinaryFixtures.workbook(file,ids.length,false,0,ids);
@@ -991,7 +991,7 @@ public final class RowBindTest {
         expect(IOException.class, reader::readAll, "明细!D7: Excel error #DIV/0!");
         BinaryFixtures.workbook(file, 3, true);
         expect(IOException.class, reader::readAll, "明细!D7");
-        eq("名字-3!", reader.map("name", s -> s + "!", "Name").read(1).get(0).name);
+        eq("名字-3!", reader.map(RowBind.field("name").convert(s -> s + "!").from("Name")).read(1).get(0).name);
     }
 
     private static void write(Path file, String text) throws IOException {

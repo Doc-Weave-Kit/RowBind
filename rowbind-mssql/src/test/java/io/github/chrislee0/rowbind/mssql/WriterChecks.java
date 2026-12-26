@@ -76,6 +76,7 @@ final class WriterChecks {
             DirectChecks.run(direct.pool,direct.connection);
             AsyncChecks.run(file);
             CancellationChecks.run(file);
+            FluentChecks.run(file);
             check(windows.write(session.pool,rows(input),send) == 5);
             check(output.equals(Arrays.asList(1,2,3,4,5)));
             check(ends.equals(Arrays.asList(2,4,5)));

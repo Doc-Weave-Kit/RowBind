@@ -67,7 +67,7 @@ try (RowCursor<Object[]> rows = RowBind.read(path, RecordSplitIterator.SourceRec
 - `RowBind.read(path, Type.class)` and `RowBind.raw(path)` support cursor, forEach, forEachBatch, saveBatches, read(n) and readAll. A cursor starts before the first row. Call next() after hasNext() returns true. Closing is idempotent. Limit counts accepted nonempty rows. Callback false stops normally. A batch callback receives its own list, including the last partial batch.
 - Raw views expire at the next advance or close. Call `snapshot()` to retain one. Batches and materialized results already own raw snapshots. Beans are distinct. readAll consumes memory proportional to results unless limited.
 - RowView exposes headers, number, size, kind, text, longValue, decimal, booleanValue and dateTime. Physical row numbers are one-based. Cells are zero-based. A missing cell has no source value. Excel BLANK is present without a value. STRING may be empty. CSV fields are text. Bean mapping skips empty values and preserves existing field defaults. Fully empty records are skipped.
-- The single cancellation API is `cancellationCheck(Runnable)`. A caller decides whether to inspect interrupt state and which unchecked exception to throw. Checks run during input, row and wide-column processing, shared strings and batches. A thrown check escapes all row policies. A blocked read, application callback or JDBC call may delay shutdown. Use a separate supported unblock mechanism in the application.
+- Readers check thread interruption without clearing it. Use cancellationCheck(Runnable) for additional checks, including a shared CancellationToken. See [containers](CONTAINERS.md).
 - `progress(10000, 1000, listener)` samples every 10,000 nonempty records or approximately one second, with time sampled every 256 records. `report()` includes read, accepted, skipped, errors, samples, elapsedMillis, rowsPerSecond, tempBytes and reason. `tempBytes` measures peak logical shared-string spool bytes, including buffered writes, not physical filesystem allocation. Normal reasons are COMPLETED, LIMIT, CALLBACK_STOP and CLOSED. Failures propagate. No pre-scan or percentage estimate.
 
 ## Binding and policies
@@ -98,3 +98,10 @@ Use `errorPolicy(RowBind.ErrorPolicy.COLLECT).errorLimits(50, 1000)` to retain u
 DTO fields and typed projections accept `java.util.Date`. Local input defaults to the JVM system zone captured at reader creation. Set `reader.timeZone(ZoneId.of("Asia/Shanghai"))` to override it. Each result is independent with epoch millisecond precision. Java atZone moves gap times forward by the gap and takes the earlier offset during an overlap. Local types remain unchanged. Existing custom format, converter and Excel epoch rules apply.
 
 `RowBind.dateFormat` specializes `yyyyMMdd`, `dd/MM/yyyy`, `MM/dd/yyyy`, `dd-MM-yyyy`, `yyyy/MM/dd` and `yyyy-MM-dd` alone or with a space and `HH:mm`, `HH:mm:ss` or `HH:mm:ss.SSS`. Other patterns, caller-provided formatters and columns with custom text conversion use the original formatter. Invalid calendar dates remain errors.
+
+## Field and array migration
+
+Keep `map("owner","Owner","Name")` for ordered aliases. Replace positional overloads
+with `map(RowBind.field("due").prefix().duplicates(RowBind.Duplicate.FIRST).format("dd/MM/yyyy").convert(String::trim).from("Due"))`.
+Use `RowBind.arrays(path, new ProjectedColumn("id", Long.class))` for owned arrays
+in cursors, preview(n), first() and batches. Only reusingCursor borrows the array.

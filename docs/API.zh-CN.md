@@ -67,7 +67,7 @@ try (RowCursor<Object[]> rows = RowBind.read(path, RecordSplitIterator.SourceRec
 - `RowBind.read(path, Type.class)` 与 `RowBind.raw(path)` 都支持 cursor、forEach、forEachBatch、saveBatches、read(n)、readAll。用 hasNext() 判断是否还有数据，用 next() 获取该行。可以重复关闭。limit 只计接收的非空行。回调返回 false 正常停止，每批为独立列表，最后一批允许不足。
 - RowView 在下一次推进或关闭后失效。需保留时调用 `snapshot()`。批次和全量返回值已经持有快照。每行创建独立对象。未限制行数时 readAll 内存随结果增长。
 - 用 headers、number、size、kind、text、decimal、longValue、booleanValue、dateTime 读取原始内容。行号从 1 开始，列下标从 0 开始。MISSING 表示缺失，BLANK 表示 Excel 明确的空单元格，STRING 可以是空字符串。CSV 单元格保留文本。对象映射跳过空值并保留初始化值，完全空行跳过。
-- 取消只通过 `cancellationCheck(Runnable)`。中断判断、状态和异常由调用方定义。输入、行列、共享字符串和批次处理中检查，取消异常不进入行错误策略。阻塞 I/O、业务回调和 JDBC 调用可能延迟退出。
+- 读取默认检查线程中断并保留中断标记。cancellationCheck(Runnable) 可传入额外检查或共享 CancellationToken。参见[部署说明](CONTAINERS.md)。
 - `progress(10000,1000,listener)` 每 10,000 条非空记录或约 1 秒回调一次，每 256 条检查时间。`report()` 返回读取、接收、跳过和错误数、错误样本、耗时、吞吐和结束原因。正常结束包括 COMPLETED、LIMIT、CALLBACK_STOP、CLOSED。不会为估算进度预扫输入。
 
 ## 映射与错误
@@ -102,3 +102,10 @@ try (RowCursor<Object[]> rows = RowBind.read(path, RecordSplitIterator.SourceRec
 DTO 和类型投影支持 `java.util.Date`。无时区的输入默认按创建 reader 时 JVM 的系统时区解释，可通过 `reader.timeZone(ZoneId.of("Asia/Shanghai"))` 修改。每次生成独立对象，保留毫秒，亚毫秒部分按 Instant 的毫秒值处理。按 Java 的 atZone 规则，夏令时跳时缺口向前平移，重复时刻选较早的偏移量。LocalDateTime 等本地类型不受此选项影响。自定义格式、文本转换及 Excel 日期系统沿用现有规则。
 
 `RowBind.dateFormat` 对六种固定日期格式预编译快速转换。支持 `yyyyMMdd`、`dd/MM/yyyy`、`MM/dd/yyyy`、`dd-MM-yyyy`、`yyyy/MM/dd`、`yyyy-MM-dd`，可选以空格连接 `HH:mm`、`HH:mm:ss` 或 `HH:mm:ss.SSS`。外部格式器、带自定义文本转换器的列和其他格式仍使用严格格式器。无效日期不会自动调整成有效日期。
+
+## 字段和数组迁移
+
+简单别名保留 `map("owner","Owner","Name")`，复杂参数改为
+`map(RowBind.field("due").prefix().duplicates(RowBind.Duplicate.FIRST).format("dd/MM/yyyy").convert(String::trim).from("Due"))`。
+`RowBind.arrays(path, new ProjectedColumn("id", Long.class))` 支持独立数组、
+cursor、preview(n)、first() 和分批保存。仅 reusingCursor 复用数组。
