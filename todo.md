@@ -18,6 +18,24 @@ RowBind.read(file, SourceRecord.class)
     .ignore("status", "remarks");
 ```
 
+## P1 — VARCHAR charset configuration
+
+- [ ] Add `BulkColumn.varchar(String name, int bytes)` while retaining the existing `varchar(String name, int bytes, Charset charset)` overload. The two-argument overload inherits the writer-level VARCHAR charset; the three-argument overload always overrides it for that column.
+- [ ] Add immutable fluent `RowBindBulkCopy.varcharCharset(Charset charset)` to configure the default for all VARCHAR columns without an explicit charset. Use UTF-8 as the documented library default (never the JVM platform default); callers must configure the charset of their actual SQL Server column collation. Reject null configuration. Keep this independent of the source CSV charset and NVARCHAR handling.
+- [ ] Resolve the effective charset once per writer schema/configuration, preserve all column rules and immutable configuration copies, and keep encoder/buffer state local to each import. Ensure direct projection, custom array transformations, synchronous/async imports and low-level IteratorBulkData use consistent effective charsets (provide a charset-aware low-level overload if needed). Preserve existing validation modes; STRICT validates encoded byte length and rejects unencodable characters. Do not imply that the charset changes the server collation or JDBC wire encoding.
+- [ ] Add tests for UTF-8 defaults, writer-level charset, explicit per-column override, byte length versus character length, unmappable characters, immutable writer reuse and unaffected NVARCHAR/CSV behavior. Update English and Chinese documentation.
+
+```java
+RowBindBulkCopy.into("dbo.ImportTemp")
+    .columns(
+        varchar("owner", 100),
+        varchar("details", 8000),
+        varchar("legacyCode", 50, Charset.forName("GBK"))
+    )
+    .varcharCharset(StandardCharsets.UTF_8)
+    .write(dataSource, file);
+```
+
 See [measurements and experiment decisions](benchmarks/README.md),
 [container deployment](docs/CONTAINERS.md) and
 [integration status](docs/STREAMING-BULK-COPY-DESIGN.md).
