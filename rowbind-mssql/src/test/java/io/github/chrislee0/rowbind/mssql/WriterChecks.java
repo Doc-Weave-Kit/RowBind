@@ -21,7 +21,7 @@ final class WriterChecks {
         checks++;
     }
 
-    private static final class Session {
+    static final class Session {
         final List<String> calls = new ArrayList<>();
         final SQLException rollbackError = new SQLException("rollback");
         boolean failRollback, failOpen;
@@ -74,6 +74,7 @@ final class WriterChecks {
             Session session = new Session();
             Session direct = new Session();
             DirectChecks.run(direct.pool,direct.connection);
+            AsyncChecks.run(file);
             check(windows.write(session.pool,rows(input),send) == 5);
             check(output.equals(Arrays.asList(1,2,3,4,5)));
             check(ends.equals(Arrays.asList(2,4,5)));

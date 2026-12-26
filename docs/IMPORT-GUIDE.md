@@ -224,3 +224,22 @@ One factory call creates a single iterator per scan. The example computes shared
 One-to-one maps share source checks. Transforms check before each output. Long-running custom code should check independently. Throw from `cancellationCheck(Runnable)` on the reader to cancel. File I/O errors during iteration surface as UncheckedIOException. Blocked JDBC calls need driver timeouts or supported cancellation. `reader.report()` measures source rows. Verify commits separately. With parallel imports, use independent connections and publish only after all workers stop and results reconcile.
 
 Java 8 offline checks have run. **Live SQL Server, CCI rowgroups, database rollback and Liberty pooling remain unverified.** Set `ROWBIND_SQLSERVER_TEST_URL` for a disposable database and follow the [integration instructions](../rowbind-mssql/README.md#verification).
+
+## Optional bounded pipeline
+
+Synchronous is the default and was faster with an inexpensive offline consumer. Test async when computation can overlap database writes. Choose one of these examples.
+
+```java
+long count = DirectImport.COPY.async(256).write(pool, file);
+```
+
+```java
+long count = items.async(256).write(pool, () ->
+        RowBind.read(file, RecordSplitIterator.SourceRecord.class)
+                .cursor().transform(RecordSplitIterator::new));
+```
+
+- One extra thread opens, maps, transforms and closes the source per import. Pass a cursor factory to initialize on that thread. An already-open cursor transfers exclusive ownership. Use `async(capacity, threadFactory)` to supply a new unstarted thread. The calling thread owns JDBC.
+- One producer and one consumer exchange ordered rows through an ArrayBlockingQueue with backpressure. Capacity counts outputs, plus rows being produced, prefetched and sent. The producer copies arrays, byte arrays, Date, Timestamp and borrowed RowView values. Unsupported objects fail. Never share an active reader or mutable input concurrently. Callbacks cannot assume caller ThreadLocal or transaction context.
+- Failure on either side aborts the operation. The first published cause wins, with secondary errors suppressed where possible. Producer open I/O errors use UncheckedIOException. Interrupting the caller requests cancellation. Source close precedes completion and EOF publication cannot block on a full queue. Local transactions attempt rollback. Borrowed connections remain external. Previous commits survive. Reconcile outcomes if commit is already in progress or connectivity fails.
+- Queue waits use 50 ms intervals. Shutdown interrupts the producer and waits up to five seconds for termination. A timeout leaves termination unconfirmed. Do not publish or clean up staging before reconciliation. Uninterruptible user code or blocked JDBC can delay cancellation. Configure supported timeouts. Four parallel async imports use four additional producer threads.

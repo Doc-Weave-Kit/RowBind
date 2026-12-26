@@ -1,0 +1,175 @@
+package io.github.chrislee0.rowbind.mssql;
+
+import io.github.chrislee0.rowbind.RowCursor;
+import io.github.chrislee0.rowbind.RowView;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.math.BigDecimal;
+import java.sql.SQLException;
+import java.util.Iterator;
+import java.util.NoSuchElementException;
+import java.util.Objects;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+/** Single producer and single consumer. Only the calling thread touches JDBC. */
+final class BulkInput implements Iterator<Object[]>, AutoCloseable {
+    private static final Object[] WAKE = new Object[0];
+    private final RowCursor<Object[]> sync;
+    private final ArrayBlockingQueue<Object[]> queue;
+    private final AtomicReference<Throwable> failure = new AtomicReference<>();
+    private final Thread worker;
+    private volatile boolean stopping, done;
+    private Object[] pending;
+
+    BulkInput(RowCursor<Object[]> rows) {
+        sync = Objects.requireNonNull(rows,"rows");
+        queue = null;
+        worker = null;
+    }
+
+    BulkInput(int capacity, RowBindBulkCopy.CursorFactory source, ThreadFactory threads, RowCursor<Object[]> owned) {
+        sync = null;
+        try {
+            queue = new ArrayBlockingQueue<>(capacity);
+            worker = Objects.requireNonNull(threads.newThread(() -> produce(source)),"producer thread");
+            if (worker.getState() != Thread.State.NEW) throw new IllegalStateException("Expected a new thread");
+            worker.start();
+        } catch (RuntimeException | Error start) {
+            if (owned != null) {
+                try { owned.close(); }
+                catch (Throwable close) { suppress(start,close); }
+            }
+            throw start;
+        }
+    }
+
+    private void produce(RowBindBulkCopy.CursorFactory source) {
+        try (RowCursor<Object[]> cursor = source.open()) {
+            while (!stopping && cursor.hasNext()) {
+                if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+                Object[] row = snapshot(cursor.next());
+                while (!stopping && !queue.offer(row,50,TimeUnit.MILLISECONDS)) {
+                    // Timed backpressure also observes cancellation if an interrupt is swallowed.
+                }
+            }
+        } catch (Throwable error) {
+            if (error instanceof InterruptedException) Thread.currentThread().interrupt();
+            if (!stopping || !(error instanceof InterruptedException) || error.getSuppressed().length != 0)
+                record(error instanceof IOException ? new UncheckedIOException((IOException)error) : error);
+        } finally {
+            // Publication follows cursor cleanup. The optional wake-up never blocks on a full queue.
+            done = true;
+            queue.offer(WAKE);
+        }
+    }
+
+    static Object[] snapshot(Object[] values) {
+        if (values == null) throw new IllegalArgumentException("Async rows require a non-null array");
+        Object[] copy = java.util.Arrays.copyOf(values,values.length,Object[].class);
+        for (int i=0;i<copy.length;i++) {
+            Object value = copy[i];
+            if (value == null) continue;
+            Class<?> type = value.getClass();
+            if (type == String.class || type == Integer.class || type == Long.class || type == Boolean.class
+                    || type == BigDecimal.class || type == Short.class || type == Byte.class
+                    || type == Double.class || type == Float.class) continue;
+            if (type == byte[].class) copy[i] = ((byte[])value).clone();
+            else if (type == java.sql.Timestamp.class || type == java.sql.Date.class || type == java.util.Date.class)
+                copy[i] = ((java.util.Date)value).clone();
+            else if (type == RowView.class) copy[i] = ((RowView)value).snapshot();
+            else throw new IllegalArgumentException("Unsupported async value in column "+(i+1)+": "+type.getName());
+        }
+        return copy;
+    }
+
+    private static void suppress(Throwable first,Throwable other) {
+        if (first != other && other.getCause() != first) first.addSuppressed(other);
+    }
+
+    private Throwable record(Throwable error) {
+        if (failure.compareAndSet(null,error)) return error;
+        Throwable first = failure.get();
+        suppress(first,error);
+        return first;
+    }
+
+    void check() {
+        if (sync != null) return;
+        Throwable first = failure.get();
+        if (first != null) throw unchecked(first);
+        if (Thread.currentThread().isInterrupted()) throw new CancellationException("Bulk consumer interrupted");
+    }
+
+    private static RuntimeException unchecked(Throwable error) {
+        if (error instanceof Error) throw (Error)error;
+        if (error instanceof RuntimeException) return (RuntimeException)error;
+        return new IllegalStateException("Producer failed",error);
+    }
+
+    // Publish before rolling back, so a producer blocked on a full queue stops immediately.
+    Throwable stop(Throwable error) {
+        if (sync != null) return error;
+        Throwable first = record(error);
+        if (!stopping) {
+            stopping = true;
+            if (!done) worker.interrupt();
+        }
+        return first;
+    }
+
+    static RuntimeException propagate(Throwable failure) throws SQLException {
+        if (failure instanceof SQLException) throw (SQLException)failure;
+        return unchecked(failure);
+    }
+
+    @Override public boolean hasNext() {
+        if (sync != null) return sync.hasNext();
+        check();
+        while (pending == null) {
+            boolean finished = done;
+            try {
+                Object[] row = finished ? queue.poll() : queue.poll(50,TimeUnit.MILLISECONDS);
+                check();
+                if (row == WAKE || (row == null && finished)) return false;
+                pending = row;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new CancellationException("Bulk consumer interrupted");
+            }
+        }
+        return true;
+    }
+
+    @Override public Object[] next() {
+        if (sync != null) return sync.next();
+        if (!hasNext()) throw new NoSuchElementException();
+        Object[] row = pending;
+        pending = null;
+        return row;
+    }
+
+    @Override public void close() {
+        if (sync != null) { sync.close(); return; }
+        if (!stopping) {
+            stopping = true;
+            if (!done) worker.interrupt();
+        }
+        boolean interrupted = Thread.interrupted();
+        long deadline = System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+        try {
+            while (worker.isAlive()) {
+                long remaining = deadline-System.nanoTime();
+                if (remaining <= 0)
+                    throw new IllegalStateException("Producer termination unconfirmed after 5 seconds");
+                try { worker.join(Math.max(1,TimeUnit.NANOSECONDS.toMillis(remaining))); }
+                catch (InterruptedException e) { interrupted = true; }
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
+        }
+    }
+}

@@ -151,3 +151,20 @@ javac -encoding UTF-8 -cp target/verify/classes -d target/verify/classes benchma
 java -Xms64m -Xmx64m -XX:+UseSerialGC -cp target/verify/classes io.github.chrislee0.rowbind.ExcelMatrix
 java -Xms64m -Xmx64m -XX:+UseSerialGC -cp target/verify/classes io.github.chrislee0.rowbind.StoreMatrix
 ```
+
+## Bounded producer, offline
+
+[AsyncImportBenchmark.java](AsyncImportBenchmark.java) reads 100,000 generated CSV rows, projects two columns and consumes IteratorBulkData in order. Zulu 8u452, 32 MiB fixed heap, Serial GC, two warmups and five measured trials. Throughput and combined producer/consumer allocation are medians. GC covers the five trials.
+
+| Queue capacity | Rows/s | Allocated B/row | GC |
+| --- | ---: | ---: | ---: |
+| Synchronous | 3,901,706 | 72.8 | 4 |
+| 64 | 2,007,218 | 117.8 | 7 |
+| 1,024 | 2,127,414 | 119.5 | 7 |
+
+Queue coordination and snapshots cost more than they saved for this cheap consumer. No JDBC calls or SQL waits were simulated. Test with real workloads before enabling async. Use CP from the adapter benchmark above.
+
+```sh
+javac -encoding UTF-8 -cp "$CP" -d target/bench benchmarks/AsyncImportBenchmark.java
+java -Xms32m -Xmx32m -XX:+UseSerialGC -cp "target/bench:$CP" io.github.chrislee0.rowbind.mssql.AsyncImportBenchmark
+```

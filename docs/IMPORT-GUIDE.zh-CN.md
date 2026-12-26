@@ -224,3 +224,22 @@ long written = items.write(pool, RowBind.read(file, RecordSplitIterator.SourceRe
 一对一 map 复用源行取消检查，transform 每次输出前另行检查。长时间运行的自定义计算需要自行检查取消。在 reader 上用 `cancellationCheck(Runnable)` 抛出取消异常。游标迭代期的文件错误会包装为 UncheckedIOException。阻塞的 JDBC 操作需依赖驱动超时或支持的取消机制。`reader.report()` 统计源行，不能证明提交成功。并发导入时每个工作线程使用独立连接，全部任务结束并核对结果后再发布。
 
 已做 Java 8 离线检查。**真实 SQL Server、CCI 行组、数据库回滚及 Liberty 连接池尚未验证。** 请按[集成测试说明](../rowbind-mssql/README.md#verification)在隔离测试库设置 `ROWBIND_SQLSERVER_TEST_URL`，再执行适配器测试。
+
+## 可选双线程导入
+
+默认同步。只有文件解析或业务计算能与实际 JDBC 写入重叠时才值得测试异步。离线基准中同步吞吐量更高。以下调用分别演示直接导入和拆行，二选一。
+
+```java
+long count = DirectImport.COPY.async(256).write(pool, file);
+```
+
+```java
+long count = items.async(256).write(pool, () ->
+        RowBind.read(file, RecordSplitIterator.SourceRecord.class)
+                .cursor().transform(RecordSplitIterator::new));
+```
+
+- 每次写入新增一个生产线程，负责打开、读取、map、transform 和关闭。传入游标工厂可保证初始化也在生产线程。传入已经打开的游标时，调用方必须立即转交独占使用权。需要自定义线程可用 `async(capacity, threadFactory)` 返回一个尚未启动的线程。调用线程独占连接和 JDBC 对象。
+- 单生产者、单消费者通过 ArrayBlockingQueue 保序传递输出。容量按输出行数计，队列满时生产者等待。另有正在生产、发送和预读的行。每行复制数组，对 byte[]、Date、Timestamp、RowView 做快照。未知对象直接拒绝。禁止并发操作同一 reader、游标或同一个可变值。业务回调不能假设能访问调用线程的 ThreadLocal 或事务。
+- 任一侧失败均终止本次操作。首先发布的异常作为主原因，其他异常尽量保留为 suppressed。生产者的打开 I/O 错误以 UncheckedIOException 传播。调用线程中断会请求取消。生产者在退出前关闭游标，正常结束无需排队等待结束标记。库拥有的活动事务尝试回滚，借来的 Connection 由外部处理。已完成的窗口不会撤销。已进入 commit 或连接断开时要核实实际结果。
+- 队列使用最长 50 ms 的轮询等待。取消时打断生产线程，关闭时最多等 5 秒确认线程退出。超时会报告尚未确认退出，不能立即清理或发布暂存表。无法强行终止忽略中断的回调或驱动 I/O，仍需 JDBC 超时和部署环境支持的取消方案。四个并行导入任务开启异步会额外产生四个生产线程。
