@@ -25,10 +25,7 @@ final class RowScan<T> {
     private long last = start;
     private List<String> header = new ArrayList<>();
     private Mapping.Plan<T> plan;
-    private String[] values;
-    // XLSB exact integers only. Long.MIN_VALUE cannot be a fast-path value.
-    private long[] integers;
-    private RowView.Kind[] kinds;
+    private RowBuffer buffer;
     private boolean nonempty;
     private long rowChars;
     private int width;
@@ -69,7 +66,7 @@ final class RowScan<T> {
         if (column >= limits.columns || text.length() > limits.cellChars) throw new IOException("Cell limit exceeded");
         if ((rowChars += text.length()) > limits.recordBytes)
             throw new IOException("Decoded row limit exceeded");
-        if (values == null) {
+        if (buffer == null) {
             while (header.size() < column) header.add("");
             header.add(text);
             return;
@@ -77,16 +74,10 @@ final class RowScan<T> {
         if (!text.isEmpty()) nonempty = true;
         if (mapping == null) {
             width = Math.max(width,column+1);
-            if (column >= values.length) {
-                int length = Math.min(limits.columns,Math.max(column+1,values.length*2));
-                values = Arrays.copyOf(values,length);
-                kinds = Arrays.copyOf(kinds,length);
-            }
-            values[column] = kind == RowView.Kind.BLANK ? null : text;
-            kinds[column] = kind;
+            buffer.raw(column,text,kind,limits.columns);
         } else if (!text.isEmpty()) {
             int slot = plan.slot(column);
-            if (slot != 0) values[slot] = text;
+            if (slot != 0) buffer.set(slot,text);
         }
     }
 
@@ -100,11 +91,7 @@ final class RowScan<T> {
         while (magnitude >= 10) { magnitude /= 10; chars++; }
         if (column >= limits.columns || chars > limits.cellChars) throw new IOException("Cell limit exceeded");
         if ((rowChars += chars) > limits.recordBytes) throw new IOException("Decoded row limit exceeded");
-        if (integers == null) {
-            integers = new long[plan.width()];
-            Arrays.fill(integers, Long.MIN_VALUE);
-        }
-        integers[slot] = value;
+        buffer.set(slot,RowBuffer.INTEGER,value);
         nonempty = true;
         return true;
     }
@@ -112,9 +99,7 @@ final class RowScan<T> {
     void reset() {
         if (mapping == null && current != null) ((RowView)current).expire();
         current = null;
-        if (values != null) Arrays.fill(values,null);
-        if (integers != null) Arrays.fill(integers,Long.MIN_VALUE);
-        if (kinds != null) Arrays.fill(kinds,null);
+        if (buffer != null) buffer.reset();
         nonempty = false;
         width = header.size();
         rowChars = 0;
@@ -122,23 +107,22 @@ final class RowScan<T> {
 
     @SuppressWarnings("unchecked")
     boolean end(long number) {
-        if (values == null) {
+        if (buffer == null) {
             if (number < headerRow) { header.clear(); return false; }
             if (number != headerRow) throw new IllegalArgumentException("Missing header row " + headerRow);
             header = Collections.unmodifiableList(header);
             if (mapping == null) {
-                values = new String[header.size()];
-                kinds = new RowView.Kind[header.size()];
+                buffer = new RowBuffer(header.size(),true);
             } else {
                 plan = mapping.compile(header);
-                values = new String[plan.width()];
+                buffer = new RowBuffer(plan.width(),false);
             }
             return false;
         }
         if (!nonempty) return false;
         read++;
-        current = mapping == null ? (T)new RowView(values,kinds,header,excel,date1904,number,width)
-                : plan.bind(number,values,integers,excel,date1904,this);
+        current = mapping == null ? (T)new RowView(buffer.text,buffer.kinds,header,excel,date1904,number,width)
+                : plan.bind(number,buffer,excel,date1904,this);
         if (current != null) accepted++;
         if (listener != null && (read % interval == 0 || (read % 256 == 0 && (System.nanoTime()-last)/1000000 >= millis))) {
             last = System.nanoTime();
@@ -154,6 +138,6 @@ final class RowScan<T> {
             samples.add(new RowError(sheet,header.get(col),field,text,row,col+1,cause));
     }
     void complete() {
-        if (values == null) throw new IllegalArgumentException("Missing header row " + headerRow);
+        if (buffer == null) throw new IllegalArgumentException("Missing header row " + headerRow);
     }
 }

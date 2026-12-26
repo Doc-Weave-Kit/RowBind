@@ -6,7 +6,8 @@
 
 ## P1 — Performance (unified representation first, Excel before CSV)
 
-- [ ] Unified internal typed row representation (foundation for Excel performance; implement first). Refactor RowScan's existing String/integer/type buffers into a package-private, per-cursor reusable RowBuffer, with explicit type tags, primitive payloads (e.g. long[] for integers, boolean and raw double bits), and text references. Allocate only needed storage; avoid per-cell wrapper objects and sentinel collisions. Preserve missing/blank/empty, source cell kind, formula/error handling, resource limits, row accounting and error locations. Compile per-column conversion requirements at header mapping time, including multiple targets for the same source and custom converters. Keep raw RowView behavior, public cursor/map/transform and Bulk Copy contracts unchanged; never let borrowed text slices or mutable buffers escape their lifetime or cross async boundaries.
+### Typed binding on the shared RowBuffer
+
   - [ ] XLSB native binding: extend existing exact-integer fast path to floating-point, boolean and other numeric targets, including cached formula results where equivalent. Preserve precision, signed zero and existing text conversion semantics; fall back when needed.
   - [ ] XLSX typed binding: parse numeric values directly from StAX character slices where safe; handle fragmented events and buffer lifetime. Preserve lexical text for string mappings, converters, multiple target mappings and exact decimal semantics.
   - [ ] Shared numeric conversion engine: range-checked primitive parsing for byte/short/int/long and appropriate floating-point/boolean conversions, with exact decimal/scientific notation fallback where required.

@@ -39,6 +39,14 @@ public final class RowBindTest {
         Path xlsx = Files.createTempFile("rows-", ".xlsx");
         Path xlsb = Files.createTempFile("rows-", ".xlsb");
         try {
+            RowBuffer buffer = new RowBuffer(2,false);
+            buffer.set(1,RowBuffer.INTEGER,Long.MIN_VALUE);
+            eq(RowBuffer.INTEGER,buffer.tag(1));
+            eq(Long.MIN_VALUE,buffer.bits(1));
+            buffer.reset();
+            eq(RowBuffer.EMPTY,buffer.tag(1));
+            buffer.set(1,"");
+            eq(RowBuffer.TEXT,buffer.tag(1));
             csvRecords(csv);
             projection(csv);
             mappings(csv);

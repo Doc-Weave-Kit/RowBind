@@ -266,7 +266,7 @@ final class Mapping<T> {
 
         boolean acceptsIntegral(int slot) { return integral[slot]; }
 
-        abstract T bind(long row, String[] values, long[] integers, boolean excel, boolean date1904, RowScan<?> scan);
+        abstract T bind(long row, RowBuffer buffer, boolean excel, boolean date1904, RowScan<?> scan);
     }
 
     Plan<Object[]> project(List<String> header, ProjectedColumn[] fields) {
@@ -308,16 +308,16 @@ final class Mapping<T> {
             }
         }
 
-        @Override Object[] bind(long row, String[] values, long[] integers, boolean excel, boolean date1904,
+        @Override Object[] bind(long row, RowBuffer buffer, boolean excel, boolean date1904,
                                 RowScan<?> scan) {
             for (int i = 0; i < fields.length; i++) {
                 if ((i & 63) == 63) scan.checkpoint();
                 int slot = inputs[i];
-                String text = values[slot];
+                String text = buffer.text[slot];
                 output[i] = null;
                 try {
-                    if (integers != null && integers[slot] != Long.MIN_VALUE) {
-                        long value = integers[slot];
+                    if (buffer.tag(slot) == RowBuffer.INTEGER) {
+                        long value = buffer.bits(slot);
                         if (fields[i].type == Long.class) output[i] = value;
                         else output[i] = Math.toIntExact(value);
                     } else if (text != null) {
@@ -325,8 +325,8 @@ final class Mapping<T> {
                         if (text != null && !text.isEmpty()) output[i] = fields[i].decoder.decode(text,excel,date1904);
                     }
                 } catch (RuntimeException failure) {
-                    scan.error(row,indices[i],fields[i].header,values[slot] == null
-                            ? Long.toString(integers[slot]) : values[slot],failure);
+                    scan.error(row,indices[i],fields[i].header,buffer.text[slot] == null
+                            ? Long.toString(buffer.bits(slot)) : buffer.text[slot],failure);
                     if (scan.policy == RowBind.ErrorPolicy.COLLECT || scan.policy == RowBind.ErrorPolicy.SKIP_ROW)
                         return null;
                 }
@@ -346,7 +346,7 @@ final class Mapping<T> {
             for (Column column : this.columns) if (column.integralKind == 0) integral[column.slot] = false;
         }
 
-        T bind(long row, String[] values, long[] integers, boolean excel, boolean date1904, RowScan<?> scan) {
+        T bind(long row, RowBuffer buffer, boolean excel, boolean date1904, RowScan<?> scan) {
             T result;
             try {
                 result = constructor.newInstance();
@@ -356,11 +356,12 @@ final class Mapping<T> {
             int index = 0;
             for (Column column : columns) {
                 if ((++index & 63) == 0) scan.checkpoint();
-                String value = values[column.slot];
-                long integer = integers == null ? Long.MIN_VALUE : integers[column.slot];
-                if (value == null && integer == Long.MIN_VALUE) continue;
+                String value = buffer.text[column.slot];
+                byte tag = buffer.tag(column.slot);
+                if (tag == RowBuffer.EMPTY) continue;
                 try {
-                    if (integer != Long.MIN_VALUE) {
+                    if (tag == RowBuffer.INTEGER) {
+                        long integer = buffer.bits(column.slot);
                         if (column.assignIntegral(result, integer)) continue;
                         value = Long.toString(integer);
                     }
@@ -372,8 +373,8 @@ final class Mapping<T> {
                 } catch (IllegalAccessException e) {
                     throw new IllegalStateException(e);
                 } catch (RuntimeException e) {
-                    scan.error(row,column.index,column.field.getName(),integer == Long.MIN_VALUE
-                            ? values[column.slot] : Long.toString(integer),e);
+                    scan.error(row,column.index,column.field.getName(),tag == RowBuffer.INTEGER
+                            ? Long.toString(buffer.bits(column.slot)) : buffer.text[column.slot],e);
                     switch (scan.policy) {
                         case COLLECT: case SKIP_ROW: return null;
                         case USE_NULL:
