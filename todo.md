@@ -36,6 +36,20 @@ RowBindBulkCopy.into("dbo.ImportTemp")
     .write(dataSource, file);
 ```
 
+## P1 — SQL Server DATETIME support
+
+- [ ] Add `BulkColumn.datetime(String name)` for legacy SQL Server DATETIME columns, without a scale argument. Retain the existing `datetime2(name, scale)` and `date(name)` APIs unchanged.
+- [ ] Reuse the Timestamp-based projection and conversion path, including custom formats and Excel serial dates. Verify the driver's bulk-copy source metadata and temporal encoding compatibility; JDBC TIMESTAMP alone does not distinguish DATETIME from DATETIME2. Keep an explicit internal distinction where needed for validation.
+- [ ] In STRICT mode, validate the DATETIME range (1753-01-01 through 9999-12-31 23:59:59.997, accounting for server rounding). Allow normal fractional-second rounding to SQL Server's approximately 1/300-second ticks; do not apply DATETIME2 scale-alignment checks or silently round in Java unless required and documented. Reject overflow, including rounding past the maximum. Preserve BASIC/NONE behavior.
+- [ ] Cover direct projection and transformed Object[] inputs, nulls, boundary dates, fractional seconds, and unchanged DATETIME2 behavior with offline tests. Document server-side rounding and the need to verify real SQL Server/JDBC compatibility; update English and Chinese API guides.
+
+```java
+.columns(
+    datetime("importDate"),
+    datetime2("updatedAt", 3)
+)
+```
+
 See [measurements and experiment decisions](benchmarks/README.md),
 [container deployment](docs/CONTAINERS.md) and
 [integration status](docs/STREAMING-BULK-COPY-DESIGN.md).
