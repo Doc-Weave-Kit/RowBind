@@ -10,7 +10,7 @@ Read the [streaming contracts](API.md) and [mapping examples](../README.md). Use
 
 ## Performance and resource reporting
 
-Exact XLSB literal integers may bypass string conversion for integer DTO fields. Custom converters, formatted dates, non-integral values and formulas retain the text path. Do not trade source-text or precision semantics for throughput. `ReadReport.tempBytes` measures peak logical shared-string temporary storage, not heap or physical filesystem usage. Claim performance improvements only after running benchmarks.
+Reuse the per-cursor RowBuffer and compiled column requirements. Native numeric, temporal, boolean and cached formula paths must preserve precision and errors. Keep raw views, mixed lexical consumers and converters on original text. Capture the system zone at reader creation for java.util.Date. Use ExcelMatrix and StoreMatrix to compare throughput, allocation, GC and disk usage.
 
 ## Streaming imports
 
@@ -18,3 +18,4 @@ Exact XLSB literal integers may bypass string conversion for integer DTO fields.
 - Isolate the driver in [rowbind-mssql](../rowbind-mssql/README.md). Test mid-expansion window boundaries, cancellation, cleanup and exception identity. Run mvn clean install for core and mvn clean test separately for the adapter. Report offline checks separately from SQL Server runs.
 - Follow the [import guide](IMPORT-GUIDE.md). Prefer RowBindBulkCopy.write, which owns the cursor. Commit only on dedicated local DataSource connections. Leave borrowed Connection state and lifetime intact. Apply the selected checks in next and return the current array from getRowData. Share only immutable metadata. Run sh verify-core.sh to check driver isolation.
 - Use `BulkColumn.from` and `write(pool, file)` for direct imports. Confine reusable arrays to one projection cursor. Keep map and transform available. Avoid duplicate cancellation checks in maps. Default BASIC checks array structure only. NONE skips output checks. Only STRICT scans values and creates encoding buffers. Preserve source error policies, limits and header rules at every level.
+- Async is opt-in in the adapter. The producer owns upstream work and the caller owns JDBC. Snapshot queue values. Test both failure directions, interruption, backpressure, transaction boundaries and termination.

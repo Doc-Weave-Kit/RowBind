@@ -102,6 +102,8 @@ try (RowCursor<Object[]> rows = RowBind.read(path, RecordSplitIterator.SourceRec
 
 Migrate boolean next() and get() to hasNext() and next(). Consume and close only the outermost cursor. The limit counts accepted source rows before transformation. Pass rows to the optional [rowbind-mssql](rowbind-mssql/README.md) adapter for database writes. Core requires no driver.
 
+Writes are synchronous by default. `copy.async(256).write(dataSource, file)` adds one producer and a bounded queue of output rows. JDBC and transactions stay on the caller thread. Async was slower in the offline test. Measure with your actual database before enabling it. See [ownership and failure handling](docs/IMPORT-GUIDE.md#optional-bounded-pipeline).
+
 ## Excel worksheets
 
 ```java
@@ -153,6 +155,8 @@ static RowBind<Task> tasks(Path path) {
 - Both `map` and `mapPrefix` take optional arguments in this order — duplicate policy, DateTimeFormatter, converter, then aliases. With a converter or format but no aliases, the field name is the required header. Repeating a mapping replaces the entire rule.
 - `RowBind.dateFormat(pattern)` creates a strict formatter once, accepting `yyyy` and `uuuu`. You can also pass your own DateTimeFormatter. Formats apply to LocalDate, LocalTime and LocalDateTime. A date alone maps to midnight for LocalDateTime. An explicit format parses the converted text in CSV, XLSX and XLSB. For Excel serial dates, omit the format to use automatic epoch conversion.
 
+DTOs and typed projections support `java.util.Date` at millisecond precision. Local input uses the JVM system zone when the reader is created. Override with `.timeZone(ZoneId.of("Asia/Shanghai"))`. Excel serials follow workbook epochs. See [conversion rules](docs/API.md).
+
 ## Excel formulas
 
 Both Excel readers reject formula cells by default. To accept stored results, enable the option before reading.
@@ -177,7 +181,7 @@ RowBind never runs formula code or refreshes external links. It cannot detect st
 
 ## Types and limits
 
-Supported field types include String, Object (raw string), byte/short/int/long/float/double/boolean and their wrappers, BigInteger, BigDecimal, enums, LocalDate, LocalTime and LocalDateTime. Use ISO local dates and times, enum constant names, and true/false or 1/0 for booleans. Excel date targets also accept serials with the workbook's 1900 or 1904 epoch, rounded to milliseconds. The fictitious 1900-02-29 is rejected.
+Supported field types include String, Object (raw string), byte/short/int/long/float/double/boolean and their wrappers, BigInteger, BigDecimal, enums, LocalDate, LocalTime and LocalDateTime, plus java.util.Date. Use ISO local dates and times, enum constant names, and true/false or 1/0 for booleans. Excel date targets also accept serials with the workbook's 1900 or 1904 epoch, rounded to milliseconds. The fictitious 1900-02-29 is rejected.
 
 Both Excel readers support inline and shared strings, rich text content, numbers, booleans and date serials. RowBind does not render styles, propagate merged cells, or read legacy XLS or encrypted workbooks. Numeric strings reflect stored values, so use text cells for IDs with leading zeros.
 

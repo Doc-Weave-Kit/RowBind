@@ -20,6 +20,10 @@ Pass `RowBind.raw(file).sheet("Import")` instead of the Path to configure readin
 
 For custom calculations use `copy.write(pool, reader, mapper)` or pass `reader.cursor().map(mapper)`. For filtering and expansion pass `reader.cursor().transform(factory)`. Only direct projection uses `from`. Callers producing arrays should return fresh arrays.
 
+### Bounded imports
+
+`copy.async(256).write(pool, file)` adds one producer per write. To create an entire pipeline on that thread pass `copy.async(256).write(pool, () -> reader.cursor().transform(factory))`. Use `async(capacity, threadFactory)` to customize the thread. Queued arrays are copied. The producer snapshots mutable binary, date, timestamp and RowView values and rejects unknown value types. Consumers own JDBC. An active local transaction attempts rollback after failure. Committed windows remain durable. A borrowed Connection remains external. A five-second join timeout leaves producer termination unconfirmed. See [cancellation, ownership and interruption](../docs/IMPORT-GUIDE.md#optional-bounded-pipeline). The [offline benchmark](../benchmarks/README.md) favors synchronous execution for a cheap consumer.
+
 ### Validation levels
 
 Default `BulkValidation.BASIC` checks only array presence and width. `copy.validation(BulkValidation.NONE)` skips all output checks. Opt into `copy.validation(BulkValidation.STRICT)` for previous per-value validation. Low-level constructors accept the level last, with or without an output limit. Declaration checks, input decoding and conversion errors are independent of these levels. Configure STRICT when silent coercion would be costly. Always verify the destination.

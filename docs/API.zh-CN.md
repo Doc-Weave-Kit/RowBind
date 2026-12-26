@@ -87,14 +87,18 @@ try (RowCursor<Object[]> rows = RowBind.read(path, RecordSplitIterator.SourceRec
 
 ## 资源限制
 
-`sharedStrings(mode, bytes)` 按每项约 160 字节加每个 UTF-16 单元 2 字节估算预算。AUTO 和 HYBRID 先在内存存储，超过预算转为有界 LRU 加磁盘索引。MEMORY 超预算报错，DISK 立即落盘且不缓存。UTF-8 内容和每项 12 字节索引共用临时空间预算。另需两个 64 KiB 缓冲区及解析器、表头、行、批次、元数据和返回结果的内存。临时文件在 java.io.tmpdir 下，关闭时删除。
+`sharedStrings(mode, bytes)` 按每项约 160 字节加每个 UTF-16 单元 2 字节估算预算。AUTO 和 HYBRID 先在内存存储，超过预算转为有界直接映射缓存 加磁盘索引。MEMORY 超预算报错，DISK 立即落盘且不缓存。UTF-8 内容和每项 12 字节索引共用临时空间预算。另需两个 64 KiB 写入缓冲区、最多两个 8 KiB 读取页、编码缓冲区及解析器、表头、行、批次、元数据和返回结果的内存。临时文件在 java.io.tmpdir 下，关闭时删除。
 
 `limits(new ReadLimits(columns, cellChars, recordBytes, entries, expandedBytes, tempBytes))` 默认为 16,384 列、单元格 1,048,576 字符、二进制记录 16 MiB 或保留行 16,777,216 个解码字符、65,536 个 ZIP 条目、实际解压总量 64 GiB、临时数据 16 GiB。CSV 跳过的字段也计入字符限制。XLSB 字符串另受 65,535 单元限制。XML 禁用外部实体和 DTD。JDK ZIP 元数据或单个巨大 XML 标记仍可能额外占用内存。
 
-## XLSB 整数与临时存储统计
+## 类型转换与临时存储统计
 
-RK/REAL 字面量在 ±(2^53−1) 内为整数时，如果同一来源列的全部目标都是 byte、short、int、long 或对应包装类且未配置文本转换器或显式日期格式，则直接绑定；溢出仍走原有转换及错误策略。原始行、混合类型、小数、日期和公式保持文本路径。`ReadReport.tempBytes` 表示共享字符串临时存储的逻辑峰值字节（含尚未刷盘的缓冲区），并非文件系统实际占用。
+每个游标独占一个行缓冲区。按表头编译各列的转换需求。兼容的 XLSB 数值、布尔值、日期和公式缓存可直接绑定。XLSX 和 CSV 的数值字符按片段解析。自定义文本转换、需要保留原文的混合映射、无法安全转换的浮点值、精确小数及边界值使用文本路径。XLSB 原生浮点目标保留负零。日期序列支持负值，按毫秒四舍五入并处理跨日。1900 日期系统拒绝序列日 60。原始 RowView 继续保留源类型和文本。
+
+`ReadReport.tempBytes` 表示共享字符串临时存储的逻辑峰值字节，含尚未刷盘的缓冲区。文件系统实际占用请见[基准](../benchmarks/README.md)。
 
 ## java.util.Date
 
 DTO 和类型投影支持 `java.util.Date`。无时区的输入默认按创建 reader 时 JVM 的系统时区解释，可通过 `reader.timeZone(ZoneId.of("Asia/Shanghai"))` 修改。每次生成独立对象，保留毫秒，亚毫秒部分按 Instant 的毫秒值处理。按 Java 的 atZone 规则，夏令时跳时缺口向前平移，重复时刻选较早的偏移量。LocalDateTime 等本地类型不受此选项影响。自定义格式、文本转换及 Excel 日期系统沿用现有规则。
+
+`RowBind.dateFormat` 对六种固定日期格式预编译快速转换。支持 `yyyyMMdd`、`dd/MM/yyyy`、`MM/dd/yyyy`、`dd-MM-yyyy`、`yyyy/MM/dd`、`yyyy-MM-dd`，可选以空格连接 `HH:mm`、`HH:mm:ss` 或 `HH:mm:ss.SSS`。外部格式器、带自定义文本转换器的列和其他格式仍使用严格格式器。无效日期不会自动调整成有效日期。

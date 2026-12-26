@@ -72,7 +72,7 @@ try (RowCursor<Object[]> rows = RowBind.read(path, RecordSplitIterator.SourceRec
 
 ## Binding and policies
 
-XLSB literal RK/REAL integers in the existing exact decimal range (±(2^53−1)) bind directly to byte, short, int or long fields and wrappers when all consumers of a source column qualify and no text converter or explicit date format is configured. Overflow falls back to the existing decoder and error policy. Raw rows, mixed target types, fractions, dates and formulas retain the text path.
+A cursor owns a single typed row buffer. Header compilation combines source-column requirements. Compatible XLSB numbers, booleans, dates and formula caches bind directly. XLSX and CSV numeric input can use character slices. Custom text converters, lexical consumers, uncertain floating-point conversions, exact decimals and boundary cases retain the text path. Native XLSB floating-point targets preserve negative zero. Negative Excel serials are supported. Fractional days round to milliseconds including rollover. Day 60 is rejected in the 1900 epoch. Raw RowView retains source kinds and text. `ReadReport.tempBytes` measures peak logical spill bytes including pending writes. See [measured filesystem allocation](../benchmarks/README.md).
 
 `normalizeUnicode(java.text.Normalizer.Form.NFKC)` optionally normalizes headers and aliases before whitespace removal and case folding. Default duplicate policy rejects ambiguous matches. Ordered aliases, field-over-global conversion and converter-before-date behavior are unchanged. The last binding plan is cached until the header or mapping changes.
 
@@ -89,10 +89,12 @@ Use `errorPolicy(RowBind.ErrorPolicy.COLLECT).errorLimits(50, 1000)` to retain u
 
 ## Resource limits
 
-`sharedStrings(mode, bytes)` budgets an estimated 160 bytes per cache entry plus two bytes per UTF-16 unit. AUTO and HYBRID keep a prefix, then use a bounded LRU and a disk-backed index. MEMORY fails at the budget. DISK spools immediately without an entry cache. The UTF-8 payload and 12-byte index records share the temporary budget. Two fixed 64 KiB I/O buffers, parser state, headers, row scratch space, batches, metadata and caller-held results are additional. Temporary files use java.io.tmpdir and delete-on-close.
+`sharedStrings(mode, bytes)` budgets an estimated 160 bytes per cache entry plus two bytes per UTF-16 unit. AUTO and HYBRID keep a prefix, then use a bounded direct-mapped cache and a disk-backed index. MEMORY fails at the budget. DISK spools immediately without an entry cache. The UTF-8 payload and 12-byte index records share the temporary budget. Two 64 KiB write buffers, up to two 8 KiB read pages, encoding scratch buffers, parser state, headers, row scratch space, batches, metadata and caller-held results are additional. Temporary files use java.io.tmpdir and delete-on-close.
 
 `limits(new ReadLimits(columns, cellChars, recordBytes, entries, expandedBytes, tempBytes))` defaults to 16,384 columns, 1,048,576 characters per cell, 16 MiB per binary record or 16,777,216 decoded characters per retained row, 65,536 ZIP entries, 64 GiB of actual inflation across opened parts and 16 GiB of temporary string data. CSV counts characters including skipped fields. XLSB strings additionally cap at 65,535 units. XML external entities and DTDs are disabled. Choose lower values for smaller inputs. JDK ZIP metadata and a single oversized XML token may still require memory outside these limits.
 
 ## java.util.Date
 
 DTO fields and typed projections accept `java.util.Date`. Local input defaults to the JVM system zone captured at reader creation. Set `reader.timeZone(ZoneId.of("Asia/Shanghai"))` to override it. Each result is independent with epoch millisecond precision. Java atZone moves gap times forward by the gap and takes the earlier offset during an overlap. Local types remain unchanged. Existing custom format, converter and Excel epoch rules apply.
+
+`RowBind.dateFormat` specializes `yyyyMMdd`, `dd/MM/yyyy`, `MM/dd/yyyy`, `dd-MM-yyyy`, `yyyy/MM/dd` and `yyyy-MM-dd` alone or with a space and `HH:mm`, `HH:mm:ss` or `HH:mm:ss.SSS`. Other patterns, caller-provided formatters and columns with custom text conversion use the original formatter. Invalid calendar dates remain errors.

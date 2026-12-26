@@ -102,6 +102,8 @@ try (RowCursor<Object[]> rows = RowBind.read(path, RecordSplitIterator.SourceRec
 
 迁移旧游标时，把布尔 next() 和 get() 换成 hasNext() 和 next()。只消费和关闭最外层游标。limit 约束转换前接收的源行。接入数据库时可把 rows 直接交给独立的 [rowbind-mssql](rowbind-mssql/README.md)，核心库无需驱动。
 
+默认同步写入。`copy.async(256).write(dataSource, file)` 会额外启动一个生产线程，按输出行数限制队列长度。JDBC 和事务仍由调用线程管理。离线测量中异步模式更慢，使用前请在实际数据库环境比较。参阅[双线程示例和失败处理](docs/IMPORT-GUIDE.zh-CN.md#可选双线程导入)。
+
 ## 切换 Excel 工作表
 
 ```java
@@ -153,6 +155,8 @@ static RowBind<Task> tasks(Path path) {
 - `map` 和 `mapPrefix` 的可选参数依次为重复列策略、DateTimeFormatter、转换器、候选表头。传入格式或转换器后可省略候选表头，此时要求匹配字段名。同一字段重复配置时，最后一次配置替换整条规则。
 - `RowBind.dateFormat(pattern)` 在配置时创建严格校验的格式器，支持 `yyyy` 和 `uuuu`。也可直接传入自己的 DateTimeFormatter。支持 LocalDate、LocalTime 和 LocalDateTime，仅含日期的格式映射到 LocalDateTime 时，时间取零点。显式格式对 CSV、XLSX 和 XLSB 的转换结果均按文本解析。若 Excel 存的是日期序列号，省略格式即可按工作簿日期系统自动转换。
 
+`java.util.Date` 支持 DTO 和类型投影。无时区输入默认使用创建 reader 时的 JVM 系统时区，`.timeZone(ZoneId.of("Asia/Shanghai"))` 可覆盖，保留毫秒。Excel 日期使用工作簿的 1900 或 1904 日期系统。详见[转换规则](docs/API.zh-CN.md)。
+
 ## Excel 公式
 
 XLSX、XLSB 默认遇到公式就报错。若接受文件中已保存的公式结果，可在读取前显式开启。
@@ -177,7 +181,7 @@ RowBind 不执行公式，也不刷新外部链接。无法判断缓存是否过
 
 ## 支持类型和限制
 
-支持 String、Object（原始字符串）、byte、short、int、long、float、double、boolean 及其包装类、BigInteger、BigDecimal、枚举、LocalDate、LocalTime、LocalDateTime。日期时间使用 ISO 本地格式，枚举使用常量名，布尔值支持 true/false 或 1/0。Excel 日期字段还接受日期序列号，支持 1900 和 1904 两种日期系统，四舍五入到毫秒，拒绝不存在的 1900-02-29。
+支持 String、Object（原始字符串）、byte、short、int、long、float、double、boolean 及其包装类、BigInteger、BigDecimal、枚举、LocalDate、LocalTime、LocalDateTime 和 java.util.Date。日期时间使用 ISO 本地格式，枚举使用常量名，布尔值支持 true/false 或 1/0。Excel 日期字段还接受日期序列号，支持 1900 和 1904 两种日期系统，四舍五入到毫秒，拒绝不存在的 1900-02-29。
 
 XLSX 和 XLSB 均支持内联字符串、共享字符串、富文本内容、数值、布尔值和日期序列号。不会渲染显示格式或向下填充合并单元格。需要保留前导零的编号请存为文本。不支持旧版 XLS 或加密文件。
 
