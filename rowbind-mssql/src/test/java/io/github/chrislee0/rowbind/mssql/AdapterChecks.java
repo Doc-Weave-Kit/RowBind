@@ -62,6 +62,7 @@ public final class AdapterChecks {
         validationLevels();
         cachedMetadata();
         ColumnTypeChecks.run();
+        OptionalChecks.run();
         ConnectionChecks.run();
         MappedChecks.run();
         PipelineChecks.run();

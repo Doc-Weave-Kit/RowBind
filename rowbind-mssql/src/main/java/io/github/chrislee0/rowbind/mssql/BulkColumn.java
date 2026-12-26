@@ -40,7 +40,7 @@ public final class BulkColumn {
         DateTimeFormatter format;
         Function<Object[],Object> compute;
         Object fallback;
-        boolean trim, required, truncate, emptyAsNull;
+        boolean optional, trim, required, truncate, emptyAsNull;
         Rule(String name) { aliases = new String[]{name}; }
         Rule(Rule r) {
             aliases = r.aliases;
@@ -48,6 +48,7 @@ public final class BulkColumn {
             format = r.format;
             compute = r.compute;
             fallback = r.fallback;
+            optional = r.optional;
             trim = r.trim;
             required = r.required;
             truncate = r.truncate;
@@ -152,6 +153,8 @@ public final class BulkColumn {
     }
 
     public BulkColumn trim() { return with(r -> r.trim = true); }
+    /** Allow a missing file header. Defaults and required value checks still apply. */
+    public BulkColumn optional() { return with(r -> r.optional = true); }
     public BulkColumn required() { return with(r -> r.required = true); }
     public BulkColumn emptyAsNull() { return with(r -> r.emptyAsNull = true); }
     public BulkColumn truncate() {
@@ -184,7 +187,8 @@ public final class BulkColumn {
     ProjectedColumn projection() {
         boolean normalize = rule.trim || rule.required || rule.fallback != null || rule.truncate || rule.emptyAsNull
                 || type == Types.TINYINT || (type == Types.SMALLINT && rule.compute != null);
-        return baseProjection().configure(rule.aliases,rule.converter,rule.format,rule.compute,
+        ProjectedColumn base = baseProjection();
+        return (rule.optional ? base.optional() : base).configure(rule.aliases,rule.converter,rule.format,rule.compute,
                 normalize ? this::normalize : null);
     }
 

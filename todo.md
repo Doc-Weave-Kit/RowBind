@@ -1,11 +1,5 @@
 # Remaining work
 
-## P1 — Optional Bulk Copy source headers
-
-- [ ] Add immutable fluent `BulkColumn.optional()` for direct file projections. Keep required source-header matching as the default. If no alias matches an optional column, supply null and apply the existing typed default/required rules; if a header matches, decode normally. Preserve alias precedence and duplicate-header errors; do not suppress conversion errors or ambiguous matches.
-- [ ] Define `optional()` as source-header optionality only, independent of SQL nullability and `.required()` value validation. Missing optional headers must not allocate a source slot or invoke a text converter. Preserve `.constant(...)`, `.computed(...)` and custom map/transform behavior. Reject an import with no matched source headers unless the existing explicit constant/computed-only policy allows it.
-- [ ] Add CSV/XLSX/XLSB tests for present/missing optional headers, aliases, defaultValue, required, duplicate headers, invalid values, and mixed required/optional projections. Update English and Chinese import guides with `varchar("dataType", 255).optional()` and `.optional().defaultValue("Unknown")` examples.
-
 ## P1 — Opt-in import statistics and bottleneck diagnostics
 
 - [ ] Add immutable fluent `printSimpleStatistics(long interval, Consumer<String> printer)` and `printDetailedStatistics(long interval, Consumer<String> printer)` returning RowBindBulkCopy. Also provide Consumer-only overloads for final-only reporting. Positive intervals count driver-consumed output rows (e.g. 50,000), not source rows or commits; document interval and final-report semantics. Preserve existing progress/onReport APIs and avoid duplicate periodic reports from commit callbacks. Always emit a final report for each file on success or failure/cancellation when enabled, after transaction handling and resource cleanup as far as known. Distinguish confirmed commits, caller-managed transactions and unknown outcomes.

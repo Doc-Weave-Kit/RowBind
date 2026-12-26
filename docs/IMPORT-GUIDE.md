@@ -130,7 +130,9 @@ public final class DirectImport {
 }
 ```
 
-- `from` specifies a required input header. Omit it to use the destination name. Matching ignores case by default. Missing or ambiguous headers fail. Keep the return values of immutable column and writer settings.
+- `from` tries aliases in order, defaulting to the destination name. Headers are required and case insensitive by default. Keep the returned immutable configuration.
+- `varchar("dataType", 255).optional()` accepts an absent header as null without calling text converters. With `varchar("dataType", 255).optional().defaultValue("Unknown")`, defaults precede any `required()` value check. SQL constraints are unchanged. Duplicate resolution and conversion errors still apply to present headers.
+- At least one declared source column must match. A purely constant/computed schema remains valid. Raw map/transform stages handle their own inputs.
 - The reader resolves the header once and decodes projected values. It reuses one array per cursor without constructing DTOs, assigning fields reflectively or accumulating lists. Empty cells yield null. Text retains whitespace by default. Direct `varbinary` and `varbinaryMax` input uses standard Base64.
 - `date` yields JDBC Date. Both `datetime` and `datetime2` yield Timestamp. Common ISO dates and timestamps with seconds and optional fractions take a faster conversion path with calendar and time checks. Excel serials use the workbook epoch. Verify actual precision against the target column.
 - All levels validate declarations. Direct imports always resolve required headers and decode types. An invalid bigint still fails with `NONE`. Conversion errors abort by default. If explicitly skipping errors, reconcile `reader.report()` before publishing.

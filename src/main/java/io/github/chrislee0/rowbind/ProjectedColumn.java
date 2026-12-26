@@ -4,13 +4,14 @@ import io.github.chrislee0.rowbind.internal.binding.Values;
 import java.util.Objects;
 import java.util.function.Function;
 
-/** A required input header and its compiled conversion for a reusable array cursor. */
+/** An input header and its compiled conversion for a reusable array cursor. */
 public final class ProjectedColumn {
     @FunctionalInterface
     public interface Decoder {
         Object decode(String text, boolean excel, boolean date1904);
     }
 
+    final boolean optional;
     final String[] aliases;
     final Function<String,String> converter;
     final java.time.format.DateTimeFormatter format;
@@ -36,18 +37,24 @@ public final class ProjectedColumn {
     }
 
     ProjectedColumn(String header, Class<?> type, Decoder decoder, Function<Object,Object> finish) {
-        this(header,type,decoder,finish,new String[]{header},null,null,null,null);
+        this(header,type,decoder,finish,new String[]{header},null,null,null,null,false);
+    }
+
+    /** Accept a missing header as null without decoding it. */
+    public ProjectedColumn optional() {
+        return new ProjectedColumn(header,type,decoder,finish,aliases,converter,format,compute,normalize,true);
     }
 
     public ProjectedColumn configure(String[] aliases, Function<String,String> converter,
             java.time.format.DateTimeFormatter format, Function<Object[],Object> compute,
             Function<Object,Object> normalize) {
-        return new ProjectedColumn(header,type,decoder,finish,aliases,converter,format,compute,normalize);
+        return new ProjectedColumn(header,type,decoder,finish,aliases,converter,format,compute,normalize,optional);
     }
 
     private ProjectedColumn(String header, Class<?> type, Decoder decoder, Function<Object,Object> finish,
             String[] aliases, Function<String,String> converter, java.time.format.DateTimeFormatter format,
-            Function<Object[],Object> compute, Function<Object,Object> normalize) {
+            Function<Object[],Object> compute, Function<Object,Object> normalize, boolean optional) {
+        this.optional = optional;
         this.aliases = aliases.clone();
         this.converter = converter;
         this.format = format;

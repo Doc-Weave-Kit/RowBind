@@ -335,14 +335,21 @@ final class Mapping<T> {
         int[] slots = new int[header.size()];
         int[] indices = new int[fields.length];
         int width = 1;
+        boolean hasSource = false;
         for (int i = 0; i < fields.length; i++) {
             String name = fields[i].header;
             if (fields[i].compute != null) { indices[i] = -1; continue; }
+            hasSource = true;
             int index = find(names,new Rule(null,false,fields[i].aliases,null,null));
-            if (index < 0) throw new IllegalArgumentException("No header for " + name);
+            if (index < 0) {
+                if (!fields[i].optional) throw new IllegalArgumentException("No header for " + name);
+                indices[i] = -1;
+                continue;
+            }
             if (slots[index] == 0) slots[index] = width++;
             indices[i] = index;
         }
+        if (hasSource && width == 1) throw new IllegalArgumentException("No matching source headers");
         return new ArrayPlan(slots,width,indices,fields,header,globalConverter,zone,owned);
     }
 
@@ -372,7 +379,10 @@ final class Mapping<T> {
             reusable = owned ? null : new Object[fields.length];
             inputs = new int[fields.length];
             for (int i = 0; i < fields.length; i++) {
-                if (indices[i] < 0) { virtual[size++] = i; continue; }
+                if (indices[i] < 0) {
+                    if (fields[i].compute != null) virtual[size++] = i;
+                    continue;
+                }
                 inputs[i] = slots[indices[i]];
                 ProjectedColumn field = fields[i];
                 if (field.normalize != null) direct = false;
@@ -399,10 +409,15 @@ final class Mapping<T> {
                 if (i<0) break;
                 if ((pos & 63) == 63) scan.checkpoint();
                 int slot = inputs[i];
-                if (slot == 0) { output[i] = null; continue; }
-                String text = buffer.text[slot];
                 output[i] = null;
                 try {
+                    if (slot == 0) {
+                        // Normalize absent inputs before any computed column can read them.
+                        if (fields[i].compute == null && fields[i].normalize != null)
+                            output[i] = fields[i].normalize.apply(null);
+                        continue;
+                    }
+                    String text = buffer.text[slot];
                     if (buffer.tag(slot) > RowBuffer.TEXT) {
                         output[i] = buffer.nativeValue(slot,nativeTargets[i],date1904,zone);
                     } else if (text != null) {
@@ -413,7 +428,7 @@ final class Mapping<T> {
                     if (fields[i].normalize != null) output[i] = fields[i].normalize.apply(output[i]);
                 } catch (RuntimeException failure) {
                     output[i] = null;
-                    scan.error(row,indices[i],fields[i].header,slot,failure);
+                    scan.error(row,indices[i],fields[i].header,slot == 0 ? -1 : slot,failure);
                     if (scan.policy == RowBind.ErrorPolicy.COLLECT || scan.policy == RowBind.ErrorPolicy.SKIP_ROW)
                         return null;
                 }
