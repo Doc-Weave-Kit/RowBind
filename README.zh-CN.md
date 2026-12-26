@@ -2,6 +2,8 @@
 
 [English](README.md)
 
+[离线打包与 GitHub Actions 构建](docs/BUILD.zh-CN.md)
+
 用一套接口把大型 CSV、XLSX 和 XLSB 文件逐行映射到 Java 对象。支持 Java 8 及以上版本，无第三方依赖。CSV 解析器自行处理带引号的跨行记录，Excel 解析器用 JDK 自带的 ZIP 打开各个部件，XLSX 通过 StAX 读取 XML，XLSB 逐条解析二进制记录。
 
 [流式 API、取消与错误处理](docs/API.zh-CN.md) · [AI 指引](docs/AI-GUIDE.zh-CN.md)

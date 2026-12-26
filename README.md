@@ -2,6 +2,8 @@
 
 [简体中文](README.zh-CN.md)
 
+[Build JARs offline or with GitHub Actions](docs/BUILD.md)
+
 Read CSV, XLSX and XLSB files into Java objects using the same API. Java 8+, no third-party dependencies. The CSV parser reads logical records across character buffers. Excel readers open individual ZIP entries. XLSX uses JDK StAX and XLSB streams binary records directly.
 
 [Streaming API, cancellation and errors](docs/API.md) · [AI guide](docs/AI-GUIDE.md)
