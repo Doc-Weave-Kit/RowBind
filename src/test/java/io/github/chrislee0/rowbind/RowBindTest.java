@@ -53,6 +53,7 @@ public final class RowBindTest {
             projection(csv);
             mappings(csv);
             conversions(csv);
+            fixedDates(csv);
             isoDates();
             batches(csv);
             excel(xlsx);
@@ -123,6 +124,29 @@ public final class RowBindTest {
             }
         }
         eq(LocalDateTime.of(1899,12,30,18,0),ProjectedColumn.decoder(LocalDateTime.class).decode("-0.25",true,false));
+    }
+
+    private static void fixedDates(Path csv) throws Exception {
+        LocalDateTime time = LocalDateTime.of(2024,2,29,23,58,42,123000000);
+        for (String day : new String[]{"yyyyMMdd","dd/MM/yyyy","MM/dd/yyyy","dd-MM-yyyy","yyyy/MM/dd","yyyy-MM-dd"}) {
+            for (String suffix : new String[]{""," HH:mm"," HH:mm:ss"," HH:mm:ss.SSS"}) {
+                DateTimeFormatter format = dateFormat(day+suffix);
+                write(csv,"date\n"+time.format(format)+"\n");
+                RowBind<Item> direct = RowBind.read(csv,Item.class).map("date",format);
+                LocalDateTime parsed = direct.read(1).get(0).date;
+                eq(RowBind.read(csv,Item.class).map("date",format,v -> v).read(1).get(0).date,parsed);
+                eq(time.format(format),parsed.format(format));
+            }
+        }
+        for (String invalid : Arrays.asList("29/02/2025","01/01/0000","01-01-2026","29/02/2024x")) {
+            write(csv,"date\n"+invalid+"\n");
+            expect(IllegalArgumentException.class,() -> RowBind.read(csv,Item.class)
+                    .map("date",dateFormat("dd/MM/yyyy")).read(1),"Row 2");
+        }
+        write(csv,"date\n20240229 23:58:42.123\n");
+        eq(time.toInstant(java.time.ZoneOffset.UTC),RowBind.read(csv,Legacy.class)
+                .timeZone(java.time.ZoneOffset.UTC).map("date",dateFormat("yyyyMMdd HH:mm:ss.SSS"))
+                .read(1).get(0).date.toInstant());
     }
 
     private static void isoDates() throws Exception {

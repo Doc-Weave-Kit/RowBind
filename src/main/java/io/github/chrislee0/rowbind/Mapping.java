@@ -217,7 +217,7 @@ final class Mapping<T> {
             this.slot = slot;
             this.converter = converter;
             field.setAccessible(true);
-            decoder = Values.decoder(field.getType(), format, zone);
+            decoder = FixedDates.decoder(field.getType(),format,zone,converter != null);
             Class<?> type = field.getType();
             mode = converter != null || format != null ? RowBuffer.TEXT : RowBuffer.mode(type);
             integralKind = converter != null || format != null ? 0

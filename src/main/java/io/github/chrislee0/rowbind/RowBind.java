@@ -6,9 +6,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeFormatterBuilder;
-import java.time.format.ResolverStyle;
-import java.time.temporal.ChronoField;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -182,9 +179,7 @@ public final class RowBind<T> {
 
     /** Strict local date/time pattern, supporting year-of-era patterns such as yyyy-MM-dd. */
     public static DateTimeFormatter dateFormat(String pattern) {
-        return new DateTimeFormatterBuilder().appendPattern(pattern)
-                .parseDefaulting(ChronoField.ERA, 1)
-                .toFormatter().withResolverStyle(ResolverStyle.STRICT);
+        return FixedDates.format(pattern);
     }
 
     /** Match ordered, required headers. */
