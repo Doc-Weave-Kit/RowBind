@@ -17,7 +17,12 @@ public final class StringStore implements Closeable {
     private final Runnable check;
     private final long maxBytes;
     private final Spool index;
-    private final ByteBuffer record = ByteBuffer.allocate(RECORD_BYTES);
+    private final ByteBuffer record = ByteBuffer.allocate(RECORD_BYTES+8);
+    private final java.nio.charset.CharsetEncoder encoder = StandardCharsets.UTF_8.newEncoder()
+            .onMalformedInput(java.nio.charset.CodingErrorAction.REPLACE);
+    private final java.nio.CharBuffer chars = java.nio.CharBuffer.allocate(256);
+    private final ByteBuffer encoded = ByteBuffer.allocate(768);
+    private ByteBuffer scratch = ByteBuffer.allocate(256);
 
     public StringStore(Runnable check, long maxBytes) throws IOException {
         this.check = check;
@@ -33,26 +38,60 @@ public final class StringStore implements Closeable {
 
     public void add(String value) throws IOException {
         check.run();
-        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        byte[] bytes;
+        int length;
+        if (value.length() <= chars.capacity()) {
+            chars.clear();
+            chars.put(value).flip();
+            encoded.clear();
+            encoder.reset();
+            if (!encoder.encode(chars,encoded,true).isUnderflow() || !encoder.flush(encoded).isUnderflow())
+                throw new IOException("UTF-8 encoding failed");
+            bytes = encoded.array();
+            length = encoded.position();
+        } else {
+            bytes = value.getBytes(StandardCharsets.UTF_8);
+            length = bytes.length;
+        }
         record.clear();
-        if (maxBytes - data.size - index.size < RECORD_BYTES+(long)bytes.length)
+        if (maxBytes - data.size - index.size < RECORD_BYTES+(long)length)
             throw new IOException("Shared string temporary storage limit exceeded");
-        record.putLong(data.size).putInt(bytes.length);
-        index.append(record.array());
-        data.append(bytes);
+        // Next record's offset gives encoded byte length. Store character length
+        // instead, so unmapped references can enforce row limits without decoding.
+        record.putLong(data.size).putInt(value.length());
+        index.append(record.array(),RECORD_BYTES);
+        data.append(bytes,length);
     }
 
     /** Logical payload and offset bytes, including buffered writes. */
     public long logicalBytes() { return data.size + index.size; }
 
-    public String get(int id) throws IOException {
+    private void lookup(int id,boolean payload) throws IOException {
+        long position = (long)id * RECORD_BYTES;
+        if (id < 0 || position >= index.size) throw new IOException("Invalid shared string index " + id);
         record.clear();
-        index.read((long) id * RECORD_BYTES, record);
+        if (!payload || position+RECORD_BYTES == index.size) record.limit(RECORD_BYTES);
+        index.read(position,record);
         record.flip();
-        long offset = record.getLong();
-        ByteBuffer bytes = ByteBuffer.allocate(record.getInt());
-        data.read(offset, bytes);
-        return new String(bytes.array(), StandardCharsets.UTF_8);
+    }
+
+    public int length(int id) throws IOException {
+        lookup(id,false);
+        return record.getInt(8);
+    }
+
+    public String get(int id) throws IOException {
+        lookup(id,true);
+        long offset = record.getLong(0);
+        long end = record.limit() == RECORD_BYTES ? data.size : record.getLong(RECORD_BYTES);
+        int size = Math.toIntExact(end-offset);
+        if (size > scratch.capacity() && size <= 8192)
+            scratch = ByteBuffer.allocate(Math.max(size,scratch.capacity()*2));
+        ByteBuffer bytes = size <= scratch.capacity() ? scratch : ByteBuffer.allocate(size);
+        bytes.clear();
+        bytes.limit(size);
+        data.read(offset,bytes);
+        return new String(bytes.array(),0,size,StandardCharsets.UTF_8);
     }
 
     @Override public void close() throws IOException {
@@ -63,6 +102,8 @@ public final class StringStore implements Closeable {
         private final ByteBuffer buffer = ByteBuffer.allocate(65536);
         private final FileChannel channel;
         private long size;
+        private ByteBuffer page;
+        private long base = -1;
 
         Spool() throws IOException {
             Path file = Files.createTempFile("rowbind-", ".tmp");
@@ -75,22 +116,39 @@ public final class StringStore implements Closeable {
             }
         }
 
-        void append(byte[] bytes) throws IOException {
+        void append(byte[] bytes,int length) throws IOException {
             int pos = 0;
-            while (pos < bytes.length) {
+            while (pos < length) {
                 if (!buffer.hasRemaining()) flush();
-                int n = Math.min(buffer.remaining(), bytes.length - pos);
+                int n = Math.min(buffer.remaining(), length - pos);
                 buffer.put(bytes, pos, n);
                 pos += n;
             }
-            size += bytes.length;
+            size += length;
         }
 
         void read(long offset, ByteBuffer target) throws IOException {
-            if (offset + target.remaining() > size - buffer.position()) flush();
+            if (offset < 0 || offset > size-target.remaining()) throw new EOFException("Invalid spool range");
+            long persisted = size-buffer.position();
             while (target.hasRemaining()) {
-                int n = channel.read(target, offset);
-                if (n <= 0) throw new EOFException("Truncated shared string store");
+                if (offset >= persisted) {
+                    target.put(buffer.array(),(int)(offset-persisted),target.remaining());
+                    return;
+                }
+                if (page == null || offset < base || offset >= base+page.limit()) {
+                    if (page == null) page = ByteBuffer.allocate(8192);
+                    page.clear();
+                    page.limit((int)Math.min(page.capacity(),persisted-offset));
+                    base = offset;
+                    while (page.hasRemaining()) {
+                        int n = channel.read(page,base+page.position());
+                        if (n <= 0) throw new EOFException("Truncated shared string store");
+                    }
+                    page.flip();
+                }
+                int pos = (int)(offset-base);
+                int n = Math.min(target.remaining(),page.limit()-pos);
+                target.put(page.array(),pos,n);
                 offset += n;
             }
         }

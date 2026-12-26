@@ -66,7 +66,13 @@ final class Xlsb extends Excel {
                 nextColumn = col + 1;
                 in.skip(4);
                 int kind = shortCell ? type - 11 : type;
-                if (!sink.wants(col) && skipLiteral(in, kind, sink)) continue;
+                if (!sink.wants(col)) {
+                    if (kind == SHARED) {
+                        sink.unmappedShared(table.length(in.i32()));
+                        continue;
+                    }
+                    if (skipLiteral(in,kind,sink)) continue;
+                }
                 RowView.Kind cell = kind >= FORMULA_STRING && kind <= FORMULA_ERROR ? RowView.Kind.FORMULA
                     : kind == BLANK ? RowView.Kind.BLANK : kind == BOOL ? RowView.Kind.BOOLEAN
                     : kind == RK || kind == REAL ? RowView.Kind.NUMBER

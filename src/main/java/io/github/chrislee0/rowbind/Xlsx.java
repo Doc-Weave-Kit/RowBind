@@ -108,7 +108,12 @@ final class Xlsx extends Excel {
         }
         if ("s".equals(type)) {
             try {
-                value = table.get(Integer.parseInt(value.trim()));
+                int id = Integer.parseInt(value.trim());
+                if (!sink.wants(col)) {
+                    sink.unmappedShared(table.length(id));
+                    return;
+                }
+                value = table.get(id);
             } catch (NumberFormatException | IOException e) {
                 if (formula) throw formulaError(row, col, "invalid shared string result");
                 throw e;

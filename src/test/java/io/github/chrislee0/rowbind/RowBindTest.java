@@ -47,6 +47,7 @@ public final class RowBindTest {
             eq(RowBuffer.EMPTY,buffer.tag(1));
             buffer.set(1,"");
             eq(RowBuffer.TEXT,buffer.tag(1));
+            spoolMatrix(xlsx,xlsb);
             csvSlices(csv);
             csvRecords(csv);
             projection(csv);
@@ -784,6 +785,38 @@ public final class RowBindTest {
         byte tiny;
         Byte boxedByte;
     }
+
+    private static void spoolMatrix(Path xlsx, Path xlsb) throws Exception {
+        String large = new String(new char[70000]).replace((char)0,'甲');
+        java.util.Random indices = new java.util.Random(17);
+        try (io.github.chrislee0.rowbind.internal.storage.StringStore store =
+                     new io.github.chrislee0.rowbind.internal.storage.StringStore(() -> {},Long.MAX_VALUE)) {
+            for (int i = 0; i < 7000; i++) {
+                store.add(i == 4 ? large : i%7==0 ? "" : "🌟"+i);
+                if (i%83==0) {
+                    int id = indices.nextInt(i+1);
+                    String wanted = id == 4 ? large : id%7==0 ? "" : "🌟"+id;
+                    eq(wanted.length(),store.length(id));
+                    eq(wanted,store.get(id));
+                }
+            }
+            eq(large,store.get(4));
+            eq("🌟6999",store.get(6999));
+            expect(IOException.class,() -> store.get(7000),"index");
+            expect(IOException.class,() -> store.length(-1),"index");
+        }
+        Fixtures.workbook(xlsx,4,false,"<c r=\"AA4\" t=\"s\"><v>9999</v></c>");
+        expect(IOException.class,() -> RowBind.read(xlsx,SerialDateOnly.class).sheet(1).read(1),"shared string");
+        BinaryFixtures.workbook(xlsb,8,false);
+        for (Path file : Arrays.asList(xlsx,xlsb)) {
+            eq(1L,RowBind.read(file,Base.class).sharedStrings(RowBind.Storage.DISK,0).read(1).get(0).id);
+            expect(IOException.class,() -> RowBind.read(file,Base.class)
+                    .limits(new ReadLimits(32,128,128,64,1000000,1))
+                    .sharedStrings(RowBind.Storage.DISK,0).read(1),"temporary");
+        }
+    }
+
+    static class SerialDateOnly { LocalDateTime date; }
 
     private static void csvSlices(Path csv) throws Exception {
         String pad = new String(new char[32753]).replace('\0','z');

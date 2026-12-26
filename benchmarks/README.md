@@ -113,3 +113,15 @@ Direct projection saved 32 B/row here. The measured time improvement is mainly f
 javac -encoding UTF-8 -cp "$CP" -d target/bench benchmarks/DirectImportBenchmark.java
 java -Xms32m -Xmx32m -XX:+UseSerialGC -cp "target/bench:$CP" io.github.chrislee0.rowbind.mssql.DirectImportBenchmark
 ```
+
+## Shared strings and spill I/O
+
+Compile [StoreMatrix.java](StoreMatrix.java) against the classes from `sh verify.sh`. Use Zulu 8u452 with `-Xms64m -Xmx64m -XX:+UseSerialGC`. The 30,000-row XLSX files force an early spill with a 64 KiB estimated string budget. Each result is a median of three trials after two warmups. GC counts cover all three measured trials. Linux syscr counts process read calls including JVM and compressed input. They do not measure physical device reads. Linux stat on open spool descriptors at the first output measured 655,360 allocated bytes before and after, compared with 708,924 logical bytes including pending writes.
+
+| Workload | Rows/s before → after | B/row | Read calls | GC |
+| --- | ---: | ---: | ---: | ---: |
+| 32 repeated IDs | 383333 → 451849 | 370 → 178 | 102 → 42 | 2 → 1 |
+| Distinct IDs | 361041 → 398473 | 636 → 311 | 59280 → 142 | 3 → 2 |
+| Ignore repeated name | 567323 → 520463 | 439 → 194 | 173 → 40 | 3 → 1 |
+
+Skipping still validates new SST entries and spools them. It avoids repeated decoding via indexed character lengths. Fewer allocations did not guarantee a throughput gain for the skipped-column test. The old access-ordered map used boxed IDs and iterator eviction. After spill a direct-mapped cache keeps at most 65,536 slots under the configured estimate, bypasses oversized entries, replaces collisions and evicts cyclically under pressure. Aliasing workloads can miss more often. DISK keeps zero decoded entries. A spool reads pending writes in memory and caches one 8 KiB read page per file. Short encodings reuse bounded scratch buffers.

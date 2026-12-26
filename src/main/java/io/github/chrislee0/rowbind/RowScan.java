@@ -60,6 +60,12 @@ final class RowScan<T> {
     }
 
     boolean wants(int column) { return plan == null || plan.slot(column) != 0; }
+    void unmappedShared(int length) throws IOException {
+        if (length > limits.cellChars || (rowChars += length) > limits.recordBytes)
+            throw new IOException("Shared string row limit exceeded");
+        if (length != 0) markNonempty();
+    }
+
     void markNonempty() { nonempty = true; }
     void put(int column,String text) throws IOException { put(column,text,RowView.Kind.STRING); }
     void put(int column,String text,RowView.Kind kind) throws IOException {

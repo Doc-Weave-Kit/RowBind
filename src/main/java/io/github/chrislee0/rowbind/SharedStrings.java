@@ -3,8 +3,7 @@ import io.github.chrislee0.rowbind.internal.storage.StringStore;
 
 import java.io.Closeable;
 import java.io.IOException;
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.ArrayList;
 import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamException;
 
@@ -20,7 +19,10 @@ final class SharedStrings implements Closeable {
     private final PackageInput zip;
     private final String path;
     private final XMLInputFactory factory;
-    private final Map<Integer, String> hot = new LinkedHashMap<>(128, 0.75f, true);
+    private ArrayList<String> prefix = new ArrayList<>();
+    private String[] hot;
+    private int[] keys;
+    private int victim;
 
     private int count;
     private Xml xml;
@@ -36,27 +38,52 @@ final class SharedStrings implements Closeable {
         this.binary = binary;
     }
 
+    // The first encounter must still validate and spool all preceding entries.
+    // Later unmapped references need only the UTF-16 length stored in the index.
+    int length(int index) throws IOException, XMLStreamException {
+        if (index < 0 || index >= count) return get(index).length();
+        String value = cached(index);
+        return value != null ? value.length() : store.length(index);
+    }
+
+    private String cached(int index) {
+        if (store == null) return prefix.get(index);
+        if (hot.length == 0) return null;
+        int slot = index % hot.length;
+        return keys[slot] == index ? hot[slot] : null;
+    }
+
     String get(int index) throws IOException, XMLStreamException {
         if (index < 0 || path == null) throw new IOException("Invalid shared string index " + index);
-        String value = hot.get(index);
-        if (value != null) return value;
         if (index < count) {
+            String value = cached(index);
+            if (value != null) return value;
             value = store.get(index);
-            cache(index, value);
+            cache(index,value);
             return value;
         }
+        String value;
         while ((value = nextString()) != null) {
             if (count == Integer.MAX_VALUE) throw new IOException("Too many shared strings");
             if ((count & 255) == 0) zip.scan.checkpoint();
             if (store == null && used + cost(value) > budget) {
                 if (zip.scan.storage == RowBind.Storage.MEMORY) throw new IOException("Shared string budget exceeded");
                 store = new StringStore(zip.scan::checkpoint,zip.scan.limits.tempBytes);
-                // Access order differs from SST order. Preserve numeric IDs on disk.
-                for (int i = 0; i < count; i++) append(hot.get(i));
+                for (String prior : prefix) append(prior);
+                prefix = null;
+                used = 0;
+                int size = (int)Math.min(65536,budget/160);
+                hot = new String[size];
+                keys = new int[size];
             }
-            if (store != null) append(value);
             int id = count++;
-            if (store == null || id == index) cache(id, value);
+            if (store == null) {
+                prefix.add(value);
+                used += cost(value);
+            } else {
+                append(value);
+                if (id == index) cache(id,value);
+            }
             if (id == index) return value;
         }
         throw new IOException("Missing shared string " + index);
@@ -84,13 +111,23 @@ final class SharedStrings implements Closeable {
     }
 
     private void cache(int index, String value) {
-        if (cost(value) > budget) return;
-        hot.put(index, value);
-        used += cost(value);
-        while (used > budget) {
-            Integer oldest = hot.keySet().iterator().next();
-            used -= cost(hot.remove(oldest));
+        long charge = cost(value);
+        if (charge > budget) return;
+        int slot = index % hot.length;
+        evict(slot);
+        while (used+charge > budget) {
+            evict(victim);
+            if (++victim == hot.length) victim = 0;
         }
+        keys[slot] = index;
+        hot[slot] = value;
+        used += charge;
+    }
+
+    private void evict(int slot) {
+        if (hot[slot] == null) return;
+        used -= cost(hot[slot]);
+        hot[slot] = null;
     }
 
     @Override public void close() throws IOException {
