@@ -5,7 +5,6 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -73,7 +72,7 @@ final class Mapping<T> {
     private Plan<T> lastPlan;
     private boolean caseSensitive;
     private boolean ignoreWhitespace;
-    private ZoneId zone = ZoneOffset.UTC;
+    private ZoneId zone = ZoneId.systemDefault();
     void timeZone(ZoneId zone) { this.zone = zone; lastPlan = null; }
 
     private boolean prefix;

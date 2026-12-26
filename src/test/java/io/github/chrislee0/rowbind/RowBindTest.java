@@ -78,7 +78,20 @@ public final class RowBindTest {
 
     private static void legacyDates(Path csv,Path xlsx,Path xlsb) throws Exception {
         write(csv,"date\n2026-03-08T02:30:00.123\n2026-11-01T01:30:00.123\n");
-        RowBind<Legacy> reader = RowBind.read(csv,Legacy.class);
+        java.util.TimeZone original = java.util.TimeZone.getDefault();
+        try {
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Asia/Shanghai"));
+            RowBind<Legacy> local = RowBind.read(csv,Legacy.class);
+            RowBind<RowView> raw = RowBind.raw(csv);
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("America/New_York"));
+            eq(java.time.Instant.parse("2026-03-07T18:30:00.123Z"),local.read(1).get(0).date.toInstant());
+            try (RowCursor<Object[]> c = raw.reusingCursor(new ProjectedColumn("date",java.util.Date.class))) {
+                eq(local.read(1).get(0).date,c.next()[0]);
+            }
+            eq(java.time.Instant.parse("2026-03-08T07:30:00.123Z"),
+                    RowBind.read(csv,Legacy.class).read(1).get(0).date.toInstant());
+        } finally { java.util.TimeZone.setDefault(original); }
+        RowBind<Legacy> reader = RowBind.read(csv,Legacy.class).timeZone(java.time.ZoneOffset.UTC);
         eq(java.time.Instant.parse("2026-03-08T02:30:00.123Z"),reader.read(1).get(0).date.toInstant());
         java.time.ZoneId ny = java.time.ZoneId.of("America/New_York");
         List<Legacy> rows = reader.timeZone(ny).readAll();
@@ -92,16 +105,16 @@ public final class RowBindTest {
             eq(rows.get(1).date,cursor.next()[0]);
         }
         write(csv,"date\n#29/02/2024\n");
-        eq(java.time.Instant.parse("2024-02-29T00:00:00Z"),RowBind.read(csv,Legacy.class)
+        eq(java.time.Instant.parse("2024-02-29T00:00:00Z"),RowBind.read(csv,Legacy.class).timeZone(java.time.ZoneOffset.UTC)
                 .map("date",dateFormat("dd/MM/yyyy"),v -> v.substring(1)).read(1).get(0).date.toInstant());
         Fixtures.workbook(xlsx,3,false);
         BinaryFixtures.workbook(xlsb,3,false);
         for (Path file : Arrays.asList(xlsx,xlsb)) {
-            Legacy value = RowBind.read(file,Legacy.class).sheet(1).headerRow(file == xlsx ? 1 : 3)
+            Legacy value = RowBind.read(file,Legacy.class).timeZone(java.time.ZoneOffset.UTC).sheet(1).headerRow(file == xlsx ? 1 : 3)
                     .allowFormulas(true).read(1).get(0);
             eq(java.time.Instant.parse(file == xlsx ? "1900-03-01T12:00:00Z" : "1904-03-02T12:00:00Z"),
                     value.date.toInstant());
-            try (RowCursor<Object[]> cursor = RowBind.raw(file).sheet(1).headerRow(file == xlsx ? 1 : 3)
+            try (RowCursor<Object[]> cursor = RowBind.raw(file).timeZone(java.time.ZoneOffset.UTC).sheet(1).headerRow(file == xlsx ? 1 : 3)
                     .allowFormulas(true).reusingCursor(new ProjectedColumn("date",java.util.Date.class))) {
                 eq(value.date,cursor.next()[0]);
             }

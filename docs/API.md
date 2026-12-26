@@ -95,4 +95,4 @@ Use `errorPolicy(RowBind.ErrorPolicy.COLLECT).errorLimits(50, 1000)` to retain u
 
 ## java.util.Date
 
-DTO fields and typed projections accept `java.util.Date`. Local input uses UTC by default. Set `reader.timeZone(ZoneId.of("Asia/Shanghai"))` to override it. Each result is independent with epoch millisecond precision. Java atZone moves gap times forward by the gap and takes the earlier offset during an overlap. Local types remain unchanged. Existing custom format, converter and Excel epoch rules apply.
+DTO fields and typed projections accept `java.util.Date`. Local input defaults to the JVM system zone captured at reader creation. Set `reader.timeZone(ZoneId.of("Asia/Shanghai"))` to override it. Each result is independent with epoch millisecond precision. Java atZone moves gap times forward by the gap and takes the earlier offset during an overlap. Local types remain unchanged. Existing custom format, converter and Excel epoch rules apply.

@@ -97,4 +97,4 @@ RK/REAL 字面量在 ±(2^53−1) 内为整数时，如果同一来源列的全�
 
 ## java.util.Date
 
-DTO 和类型投影支持 `java.util.Date`。无时区的输入默认按 UTC 解释，可通过 `reader.timeZone(ZoneId.of("Asia/Shanghai"))` 修改。每次生成独立对象，保留毫秒，亚毫秒部分按 Instant 的毫秒值处理。按 Java 的 atZone 规则，夏令时跳时缺口向前平移，重复时刻选较早的偏移量。LocalDateTime 等本地类型不受此选项影响。自定义格式、文本转换及 Excel 日期系统沿用现有规则。
+DTO 和类型投影支持 `java.util.Date`。无时区的输入默认按创建 reader 时 JVM 的系统时区解释，可通过 `reader.timeZone(ZoneId.of("Asia/Shanghai"))` 修改。每次生成独立对象，保留毫秒，亚毫秒部分按 Instant 的毫秒值处理。按 Java 的 atZone 规则，夏令时跳时缺口向前平移，重复时刻选较早的偏移量。LocalDateTime 等本地类型不受此选项影响。自定义格式、文本转换及 Excel 日期系统沿用现有规则。

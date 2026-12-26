@@ -50,7 +50,7 @@ public final class RowBind<T> {
     private ReadReport last;
 
     public static RowBind<RowView> raw(Path file) { return new RowBind<>(file,RowView.class); }
-    /** Zone for java.util.Date fields and projections. Defaults to UTC. */
+    /** Zone for java.util.Date fields and projections. Defaults to the system zone at reader creation. */
     public RowBind<T> timeZone(ZoneId zone) {
         mutable();
         mapping.timeZone(Objects.requireNonNull(zone,"zone"));
