@@ -182,9 +182,15 @@ final class RowScan<T> {
         current = mapping == null ? (T)new RowView(buffer.text,buffer.kinds,header,excel,date1904,number,width)
                 : plan.bind(number,buffer,excel,date1904,this);
         if (current != null) accepted++;
-        if (listener != null && (read % interval == 0 || (read % 256 == 0 && (System.nanoTime()-last)/1000000 >= millis))) {
-            last = System.nanoTime();
-            listener.accept(new ReadReport(this,ReadReport.Reason.READING));
+        if (listener != null) {
+            boolean due = read % interval == 0;
+            if (due || (read & 255) == 0) {
+                long now = System.nanoTime();
+                if (due || (now-last)/1000000 >= millis) {
+                    last = now;
+                    listener.accept(new ReadReport(this,ReadReport.Reason.READING));
+                }
+            }
         }
         return current != null;
     }

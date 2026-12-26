@@ -63,7 +63,7 @@ public final class StoreMatrix {
                                 for (int j=0;j<64;j++) out.write(run);
                                 out.write("</is></c>");
                             } else {
-                                int id = i==0 ? N+1 : mode.equals("unique") ? i+1 : 10000+i%32;
+                                int id = i==0 ? N+1 : mode.equals("unique") ? i+1 : mode.equals("collision") ? 10000+(i%2)*409 : 10000+i%32;
                                 out.write("<c t=\"s\"><v>"+id+"</v></c>");
                             }
                             out.write("</row>");
@@ -88,7 +88,7 @@ public final class StoreMatrix {
     }
 
     public static void main(String[] args) throws Exception {
-        for (String mode : Arrays.asList("repeat","unique","skip","rich")) {
+        for (String mode : Arrays.asList("repeat","collision","unique","skip","rich")) {
             Path file = Files.createTempFile("strings-", ".xlsx");
             try {
                 generate(file,mode);

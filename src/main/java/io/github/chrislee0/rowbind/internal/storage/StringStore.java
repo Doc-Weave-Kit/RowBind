@@ -12,12 +12,12 @@ import java.nio.file.StandardOpenOption;
 
 /** Fixed-size disk index plus variable-length UTF-8 payload. */
 public final class StringStore implements Closeable {
-    private static final int RECORD_BYTES = 12;
+    private final int recordBytes;
     private final Spool data;
     private final Runnable check;
     private final long maxBytes;
     private final Spool index;
-    private final ByteBuffer record = ByteBuffer.allocate(RECORD_BYTES+8);
+    private final ByteBuffer record;
     private final java.nio.charset.CharsetEncoder encoder = StandardCharsets.UTF_8.newEncoder()
             .onMalformedInput(java.nio.charset.CodingErrorAction.REPLACE);
     private final java.nio.CharBuffer chars = java.nio.CharBuffer.allocate(256);
@@ -25,6 +25,12 @@ public final class StringStore implements Closeable {
     private ByteBuffer scratch = ByteBuffer.allocate(256);
 
     public StringStore(Runnable check, long maxBytes) throws IOException {
+        this(check,maxBytes,Integer.MAX_VALUE);
+    }
+
+    public StringStore(Runnable check, long maxBytes, int maxChars) throws IOException {
+        recordBytes = maxBytes <= (1L<<40) && maxChars < (1<<24) ? 8 : 12;
+        record = ByteBuffer.allocate(recordBytes+8);
         this.check = check;
         this.maxBytes = maxBytes;
         data = new Spool();
@@ -54,12 +60,15 @@ public final class StringStore implements Closeable {
             length = bytes.length;
         }
         record.clear();
-        if (maxBytes - data.size - index.size < RECORD_BYTES+(long)length)
+        if (maxBytes - data.size - index.size < recordBytes+(long)length)
             throw new IOException("Shared string temporary storage limit exceeded");
         // Next record's offset gives encoded byte length. Store character length
         // instead, so unmapped references can enforce row limits without decoding.
-        record.putLong(data.size).putInt(value.length());
-        index.append(record.array(),RECORD_BYTES);
+        if (recordBytes == 8) {
+            if (value.length() >= (1<<24)) throw new IOException("Shared string exceeds compact index");
+            record.putLong((data.size << 24) | value.length());
+        } else record.putLong(data.size).putInt(value.length());
+        index.append(record.array(),recordBytes);
         data.append(bytes,length);
     }
 
@@ -67,23 +76,28 @@ public final class StringStore implements Closeable {
     public long logicalBytes() { return data.size + index.size; }
 
     private void lookup(int id,boolean payload) throws IOException {
-        long position = (long)id * RECORD_BYTES;
+        long position = (long)id * recordBytes;
         if (id < 0 || position >= index.size) throw new IOException("Invalid shared string index " + id);
         record.clear();
-        if (!payload || position+RECORD_BYTES == index.size) record.limit(RECORD_BYTES);
+        if (!payload || position+recordBytes == index.size) record.limit(recordBytes);
         index.read(position,record);
         record.flip();
     }
 
     public int length(int id) throws IOException {
         lookup(id,false);
-        return record.getInt(8);
+        return recordBytes == 8 ? record.getInt(4) & 0xffffff : record.getInt(8);
+    }
+
+    private long offset(int pos) {
+        long value = record.getLong(pos);
+        return recordBytes == 8 ? value >>> 24 : value;
     }
 
     public String get(int id) throws IOException {
         lookup(id,true);
-        long offset = record.getLong(0);
-        long end = record.limit() == RECORD_BYTES ? data.size : record.getLong(RECORD_BYTES);
+        long offset = offset(0);
+        long end = record.limit() == recordBytes ? data.size : offset(recordBytes);
         int size = Math.toIntExact(end-offset);
         if (size > scratch.capacity() && size <= 8192)
             scratch = ByteBuffer.allocate(Math.max(size,scratch.capacity()*2));

@@ -204,3 +204,29 @@ LargeRead with one million rows and a 32 MiB heap (default collector):
 
 Pool maxima may occur at different times. The Excel fixtures also used
 about 24.9 MB of logical shared-string temporary storage each.
+
+### Compact index and dispatch probes
+
+StoreMatrix now alternates indices 409 apart under a 65,536-byte cache budget.
+With a second cache probe, allocation in the collision case fell from 313.9 to
+178.0 B/row. Unique strings stayed at 311.3 B/row. Packing 40 offset bits and
+24 length bits reduced the fixture's logical temporary bytes from 708,924 to
+588,916. The larger 12-byte representation remains available for raised limits.
+
+Strategies.java, Java 8, 64 MiB Serial GC, five measured trials after three
+warm-ups, 300k iterations. Exploratory ns/op, not a substitute for JMH:
+
+| Probe | Measurements |
+|---|---|
+| int setter | reflection 8.4, MethodHandle 4.8, method reference 2.8 |
+| five-column snapshot | generic 60.3, fixed-shape prototype 30.5 |
+| two ISO dates | JDK parsing 906.1, 16-slot cache 4.3 |
+| enum | valueOf 4.6, map 10.0 |
+| boolean | ignore case 3.1, exact only 2.8 |
+| fractional double | decimal string 136.5, BigDecimal.valueOf 163.8 |
+
+The lambda requires a real setter and the snapshot prototype assumes known
+mutable columns. Exact-only booleans lose accepted input forms. The date loop
+reuses two strings, unlike high-cardinality production files. Do not infer
+end-to-end gains. A second ExcelMatrix run was slower across both formats
+(XLSX narrow 17,771, wide 18,955 rows/s) with unchanged allocations.

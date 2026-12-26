@@ -174,3 +174,5 @@ Java 8 proxy tests now cover acquisition after timeout, blocked rollback, close,
 Reader templates now create independent file sessions. Metadata-only sheet enumeration, header reads, bounded input staging, filter, flatMap and mapMulti passed the Java 8 workflow suite.
 
 Import progress now separates source, transformed, handed-off and committed rows. Checked asynchronous output carries source coordinates. Arbitrary reordering limits attribution.
+
+The default spill index now uses eight bytes. Two cache probes avoid alternating-slot misses. Sparse projections visit populated slots only for one-to-one layouts without defaulting. Large limits retain the wide index. Java 8 tests cover both encodings.

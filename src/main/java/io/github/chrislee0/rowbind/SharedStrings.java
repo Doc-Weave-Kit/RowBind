@@ -50,7 +50,9 @@ final class SharedStrings implements Closeable {
         if (store == null) return prefix.get(index);
         if (hot.length == 0) return null;
         int slot = index % hot.length;
-        return keys[slot] == index ? hot[slot] : null;
+        if (keys[slot] == index && hot[slot] != null) return hot[slot];
+        int adjacent = slot+1 == hot.length ? 0 : slot+1;
+        return keys[adjacent] == index ? hot[adjacent] : null;
     }
 
     String get(int index) throws IOException, XMLStreamException {
@@ -68,7 +70,7 @@ final class SharedStrings implements Closeable {
             if ((count & 255) == 0) zip.scan.checkpoint();
             if (store == null && used + cost(value) > budget) {
                 if (zip.scan.storage == RowBind.Storage.MEMORY) throw new IOException("Shared string budget exceeded");
-                store = new StringStore(zip.scan::checkpoint,zip.scan.limits.tempBytes);
+                store = new StringStore(zip.scan::checkpoint,zip.scan.limits.tempBytes,zip.scan.limits.cellChars);
                 for (String prior : prefix) append(prior);
                 prefix = null;
                 used = 0;
@@ -114,6 +116,10 @@ final class SharedStrings implements Closeable {
         long charge = cost(value);
         if (charge > budget) return;
         int slot = index % hot.length;
+        if (hot[slot] != null) {
+            int adjacent = slot+1 == hot.length ? 0 : slot+1;
+            if (hot[adjacent] == null) slot = adjacent;
+        }
         evict(slot);
         while (used+charge > budget) {
             evict(victim);

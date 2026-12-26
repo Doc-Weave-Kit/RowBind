@@ -7,9 +7,8 @@ See [measurements](benchmarks/README.md) and [integration status](docs/STREAMING
 
 ## P0 — throughput and allocation
 
-- [ ] Measure compiled snapshot strategies for stable schemas against the generic checked copier. Retain mutable-value isolation.
 - [ ] Profile remaining XLSX StAX event and tag allocation, especially on wide sheets. Repeat the wide regression measurement.
-- [ ] Move remaining per-cell type decisions into compiled column converters. Benchmark DTO reflection cost separately. Reduce XLSB floating-point/decimal intermediates, create JDBC temporal values directly where safe and avoid redundant large-text substring/copy operations. Preserve precision, epoch, system-zone defaults and explicit zone overrides.
+- [ ] Move remaining per-cell type decisions into compiled column converters. Reduce XLSB floating-point/decimal intermediates, create JDBC temporal values directly where safe and avoid redundant large-text substring/copy operations. Preserve precision, epoch, system-zone defaults and explicit zone overrides.
 
 ## P1 — concurrency and ownership
 
@@ -20,13 +19,11 @@ See [measurements](benchmarks/README.md) and [integration status](docs/STREAMING
 
 ## P1 — measured hot paths
 
-- [ ] Avoid full-width missing-column scans. Test stale values across sheets and row reuse.
-- [ ] Measure non-integral XLSB decimals and evaluate an opt-in bounded repeated-date cache. Compare enum and boolean lookup strategies.
-- [ ] Measure shared-string cache collisions and repeated UTF-8 decoding after spill. Compact the on-disk index, tune XLSX ZIP buffers and benchmark UTF-8 CSV byte scanning with fallback.
-- [ ] Coalesce redundant cancellation checks without weakening stop latency. Reduce progress clock reads and repeated malformed-row diagnostic cost. Add allocation regression checks to the benchmark suite.
+- [ ] Tune ZIP buffers and benchmark UTF-8 CSV byte scanning with fallback.
+- [ ] Coalesce redundant cancellation checks without weakening stop latency. Reduce repeated malformed-row diagnostic cost. Add allocation regression checks to the benchmark suite.
 
 ## P2 — orchestration and experiments
 
-- [ ] Measure stage times for read, parse, transform, queue wait and write. Compare MethodHandle and LambdaMetafactory with reflection, and evaluate sharing immutable plans across files without retaining class loaders.
+- [ ] Measure stage times for read, parse, transform, queue wait and write. Evaluate sharing immutable plans across files without retaining class loaders.
 - [ ] Benchmark a specialized XLSX tokenizer and UTF-8 byte parsing against existing parsers before adopting either. Evaluate selective shared-string loading and column-local dictionaries under strict memory limits.
 - [ ] Compare batch object pooling, adaptive queue sizing, throughput-based backpressure, dynamic file concurrency and a lock-free SPSC queue against the bounded ArrayBlockingQueue baseline. Require measurable gains and equivalent shutdown behavior.

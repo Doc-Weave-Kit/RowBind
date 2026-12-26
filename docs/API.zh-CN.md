@@ -87,7 +87,7 @@ try (RowCursor<Object[]> rows = RowBind.read(path, RecordSplitIterator.SourceRec
 
 ## 资源限制
 
-`sharedStrings(mode, bytes)` 按每项约 160 字节加每个 UTF-16 单元 2 字节估算预算。AUTO 和 HYBRID 先在内存存储，超过预算转为有界直接映射缓存 加磁盘索引。MEMORY 超预算报错，DISK 立即落盘且不缓存。UTF-8 内容和每项 12 字节索引共用临时空间预算。另需两个 64 KiB 写入缓冲区、最多两个 8 KiB 读取页、编码缓冲区及解析器、表头、行、批次、元数据和返回结果的内存。临时文件在 java.io.tmpdir 下，关闭时删除。
+`sharedStrings(mode, bytes)` 按每项约 160 字节加每个 UTF-16 单元 2 字节估算预算。AUTO 和 HYBRID 先在内存存储，超过预算转为有界双探测缓存和磁盘索引。MEMORY 超预算报错，DISK 立即落盘且不缓存。UTF-8 内容和每项 8 字节索引（临时上限超过 1 TiB 或单元格上限达到 2^24 字符时为 12 字节）共用临时空间预算。另需两个 64 KiB 写入缓冲区、最多两个 8 KiB 读取页、编码缓冲区及解析器、表头、行、批次、元数据和返回结果的内存。临时文件在 java.io.tmpdir 下，关闭时删除。
 
 `limits(new ReadLimits(columns, cellChars, recordBytes, entries, expandedBytes, tempBytes))` 默认为 16,384 列、单元格 1,048,576 字符、二进制记录 16 MiB 或保留行 16,777,216 个解码字符、65,536 个 ZIP 条目、实际解压总量 64 GiB、临时数据 16 GiB。CSV 跳过的字段也计入字符限制。XLSB 字符串另受 65,535 单元限制。XML 禁用外部实体和 DTD。JDK ZIP 元数据或单个巨大 XML 标记仍可能额外占用内存。
 

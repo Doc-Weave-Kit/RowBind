@@ -15,6 +15,14 @@ final class RowBuffer {
     private java.math.BigDecimal[] decimals;
     private int[] dirty;
     private int used;
+    private boolean unsorted;
+
+    int[] sparseSlots() {
+        if (dirty == null || used*4 >= tags.length) return null;
+        if (unsorted) Arrays.sort(dirty,0,used);
+        dirty[used] = 0;
+        return dirty;
+    }
     private LocalDateTime[] dates;
 
     void decimal(int slot, java.math.BigDecimal value) {
@@ -24,7 +32,10 @@ final class RowBuffer {
     }
 
     private void mark(int slot) {
-        if (dirty != null && tags[slot] == EMPTY) dirty[used++] = slot;
+        if (dirty != null && tags[slot] == EMPTY) {
+            if (used > 0 && dirty[used-1] > slot) unsorted = true;
+            dirty[used++] = slot;
+        }
     }
 
     RowBuffer(int size, boolean raw) {
@@ -116,6 +127,7 @@ final class RowBuffer {
 
     void reset() {
         if (dirty != null) {
+            unsorted = false;
             while (used > 0) {
                 int slot = dirty[--used];
                 tags[slot] = EMPTY;

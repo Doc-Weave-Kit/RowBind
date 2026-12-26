@@ -21,6 +21,7 @@ run_check() {
 run_check RowBindTest
 run_check ConcurrencyChecks
 run_check WorkflowChecks
+run_check StorageChecks
 if [ "${1:-}" = wide ]; then
     java -Xms96m -Xmx96m -Djava.io.tmpdir="$tmp" -cp "$out/classes" io.github.chrislee0.rowbind.WideRead
 elif [ "$#" -gt 0 ]; then

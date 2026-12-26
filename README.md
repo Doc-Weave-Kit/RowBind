@@ -184,7 +184,7 @@ Supported field types include String, Object (raw string), byte/short/int/long/f
 
 Both Excel readers support inline and shared strings, rich text content, numbers, booleans and date serials. RowBind does not render styles, propagate merged cells, or read legacy XLS or encrypted workbooks. Numeric strings reflect stored values, so use text cells for IDs with leading zeros.
 
-For large inputs use callbacks. Heap usage depends on the largest record, current batch, workbook metadata and cached strings. Each Excel reader advances shared strings on demand. Beyond the default estimated 1 MiB cache budget it backs strings and offsets with temporary files under `java.io.tmpdir`. A high string index can require reading much of that table even for a short preview. Allow disk space for the UTF-8 payload and 12 bytes per indexed string. These resource estimates assume ordinary, trusted input files.
+For large inputs use callbacks. Heap usage depends on the largest record, current batch, workbook metadata and cached strings. Each Excel reader advances shared strings on demand. Beyond the default estimated 1 MiB cache budget it backs strings and offsets with temporary files under `java.io.tmpdir`. A high string index can require reading much of that table even for a short preview. Allow disk space for the UTF-8 payload and 8 bytes per indexed string under default limits (12 for larger limits). These resource estimates assume ordinary, trusted input files.
 
 ## Large files and column selection
 

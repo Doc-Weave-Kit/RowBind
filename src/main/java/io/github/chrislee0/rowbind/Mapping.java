@@ -323,6 +323,7 @@ final class Mapping<T> {
         private final Function<String,String>[] converters;
         private final ProjectedColumn.Decoder[] decoders;
         private final int[] computed;
+        private final boolean sparse;
 
         @SuppressWarnings("unchecked")
 
@@ -336,12 +337,14 @@ final class Mapping<T> {
             decoders = new ProjectedColumn.Decoder[fields.length];
             int[] virtual = new int[fields.length];
             int size = 0;
+            boolean direct = width >= 256 && width == fields.length+1;
             output = new Object[fields.length];
             inputs = new int[fields.length];
             for (int i = 0; i < fields.length; i++) {
                 if (indices[i] < 0) { virtual[size++] = i; continue; }
                 inputs[i] = slots[indices[i]];
                 ProjectedColumn field = fields[i];
+                if (field.normalize != null) direct = false;
                 String actual = header.get(indices[i]);
                 converters[i] = field.converter != null ? field.converter :
                         converter == null ? null : value -> converter.apply(value,actual);
@@ -351,12 +354,17 @@ final class Mapping<T> {
                 require(inputs[i],converters[i] == null && field.format == null ? RowBuffer.mode(type) : RowBuffer.TEXT);
             }
             computed = Arrays.copyOf(virtual,size);
+            sparse = direct && size==0;
         }
 
         @Override Object[] bind(long row, RowBuffer buffer, boolean excel, boolean date1904,
                                 RowScan<?> scan) {
-            for (int i = 0; i < fields.length; i++) {
-                if ((i & 63) == 63) scan.checkpoint();
+            int[] present = sparse ? buffer.sparseSlots() : null;
+            if (present != null) Arrays.fill(output,null);
+            for (int pos=0; pos<fields.length; pos++) {
+                int i = present == null ? pos : present[pos]-1;
+                if (i<0) break;
+                if ((pos & 63) == 63) scan.checkpoint();
                 int slot = inputs[i];
                 if (slot == 0) { output[i] = null; continue; }
                 String text = buffer.text[slot];
@@ -410,9 +418,12 @@ final class Mapping<T> {
             } catch (ReflectiveOperationException e) {
                 throw new IllegalArgumentException("Cannot create DTO at row " + row, e);
             }
-            int index = 0;
-            for (Column column : columns) {
-                if ((++index & 63) == 0) scan.checkpoint();
+            int[] present = columns.length+1 == width() ? buffer.sparseSlots() : null;
+            for (int pos=0; pos<columns.length; pos++) {
+                int index = present == null ? pos : present[pos]-1;
+                if (index<0) break;
+                Column column = columns[index];
+                if ((pos & 63) == 63) scan.checkpoint();
                 String value = buffer.text[column.slot];
                 byte tag = buffer.tag(column.slot);
                 if (tag == RowBuffer.EMPTY) continue;
