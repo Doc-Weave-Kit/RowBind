@@ -186,3 +186,12 @@ No general speedup is claimed.
 PoolChecks covers blocked admission, same-pool waits, simulated connection starvation and lock cycles, including cancellation. Scoped context cleanup is tested on normal, failing and interrupted jobs. A retained successful task no longer holds job callbacks. The separate RedeployProbe observed a disposable DTO class loader being collected. No server was involved.
 
 P1 hot paths verified with the constrained-heap suite. Token checks are coalesced only at the same checkpoint. Diagnostic text is produced only when a sample is retained. The UTF-8 byte-scan experiment remains outside the library.
+
+## Experiment decisions
+
+The P2 evaluation is complete. Retain the existing parsers, ClassValue DTO
+metadata, per-session layout plans and bounded queue. Do not auto-select
+parallelism or retain per-column dictionaries. See [comparisons and limits](../benchmarks/README.md).
+Wide XLSX CPU time rose in the paired measurements. The thread and JDBC
+checks are offline simulations. Real Liberty shutdown, redeployment, connection
+wrapper behavior and SQL Server CCI throughput remain unverified.

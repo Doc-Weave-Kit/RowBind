@@ -19,3 +19,7 @@ Reuse the per-cursor RowBuffer and compiled column requirements. Native numeric,
 - Follow the [import guide](IMPORT-GUIDE.md). Prefer RowBindBulkCopy.write, which owns the cursor. Commit only on dedicated local DataSource connections. Leave borrowed Connection state and lifetime intact. Apply the selected checks in next and return the current array from getRowData. Share only immutable metadata. Run sh verify-core.sh to check driver isolation.
 - Use `BulkColumn.from` and `write(pool, file)` for direct imports. Confine reusable arrays to one projection cursor. Keep map and transform available. Avoid duplicate cancellation checks in maps. Default BASIC checks array structure only. NONE skips output checks. Only STRICT scans values and creates encoding buffers. Preserve source error policies, limits and header rules at every level.
 - Async is opt-in in the adapter. The producer owns upstream work and the caller owns JDBC. Snapshot queue values. Test both failure directions, interruption, backpressure, transaction boundaries and termination.
+
+## Measurement policy
+
+Keep experimental tokenizers, dictionary and queue variants outside runtime artifacts. Use [the benchmark suite](../benchmarks/README.md) and separate simulated waits from driver timings. Use [container configuration](CONTAINERS.md) for managed execution and per-job cleanup.

@@ -71,6 +71,11 @@ public final class RowBindTest {
             legacyDates(csv,xlsx,xlsb);
             emptyInputs(csv,xlsx,xlsb);
             System.out.println(checks + " checks passed");
+            ConcurrencyChecks.main(args);
+            PoolChecks.main(args);
+            WorkflowChecks.main(args);
+            StorageChecks.main(args);
+            NativeChecks.main(args);
         } finally {
             Files.deleteIfExists(csv);
             Files.deleteIfExists(xlsx);

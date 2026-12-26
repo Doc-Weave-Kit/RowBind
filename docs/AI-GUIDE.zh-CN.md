@@ -19,3 +19,7 @@
 - 遵循[导入指南](IMPORT-GUIDE.zh-CN.md)。优先用 RowBindBulkCopy.write，传入游标即转交关闭责任。只向独立本地 DataSource 提交，借来的 Connection 保留原有事务和生命周期。next 按配置校验，getRowData 直接返回当前数组。仅共享不可变列信息。用 sh verify-core.sh 检查驱动隔离。
 - 直接文件导入使用 `BulkColumn.from` 和 `write(pool, file)`。只在当前游标复用投影数组。保留一对一 map 和一对多 transform，不在 map 重复检查取消。默认 BASIC 仅检查数组结构，NONE 不遍历，STRICT 才校验单元格和创建编码缓冲区。任何级别都必须保持文件错误处理、输入限制和表头规则。
 - 异步只在适配器显式开启。上游由生产线程独占，JDBC 由调用线程独占。跨线程传递必须复制，测试两端失败、中断、背压、事务边界和终止确认。
+
+## 性能验证
+
+分词器、字典和队列实验仅用于[基准测试](../benchmarks/README.md)，不进入正式库。模拟等待与真实驱动耗时分开报告。受管线程和任务上下文清理参见[部署指南](CONTAINERS.md)。

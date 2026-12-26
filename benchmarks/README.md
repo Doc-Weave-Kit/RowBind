@@ -284,3 +284,81 @@ DelimitedProbe medians with no quotes were 13.12 ms typed and 3.16 ms byte scan.
 With a quoted last row, the full fallback took 16.39 ms vs 13.38 ms typed.
 The typed path allocated 16.5 B/row in both cases. ExcelMatrix stayed inside
 the specified allocation limits.
+
+## P2 decisions and reproduction
+
+Experiments below use Java 8 and generated inputs. They neither contact a
+database nor implement a second production parser. From the repository root:
+
+```sh
+sh verify.sh
+out=target/verify/classes
+javac -encoding UTF-8 -cp "$out" -d "$out" benchmarks/XmlProfile.java \
+  benchmarks/TokenProbe.java benchmarks/PlanProbe.java benchmarks/PipelineProbe.java \
+  benchmarks/PairedExcel.java benchmarks/RedeployProbe.java benchmarks/DelimitedProbe.java \
+  benchmarks/ExcelMatrix.java
+for test in XmlProfile TokenProbe PlanProbe PipelineProbe DelimitedProbe ExcelMatrix; do
+  java -Xms64m -Xmx64m -XX:+UseSerialGC -Drowbind.guardAllocations=true -cp "$out" \
+    "io.github.chrislee0.rowbind.$test"
+done
+java -Xmx32m -cp "$out" io.github.chrislee0.rowbind.RedeployProbe
+```
+
+RedeployProbe requires a JVM allowing explicit GC. Its success indicates a
+collectible DTO class loader in a standalone JVM. A real server can retain
+application references independently. PlanProbe, TokenProbe and DelimitedProbe
+also ran with a 32 MiB heap.
+
+**Plans and dictionaries.** PlanProbe measured 400 opens of one tiny file.
+A fresh template session cost 22.39 ms and 76,953 B/open. Reopening the same
+reader with a matching layout took 12.15 ms and 76,636 B/open. This includes
+the reader construction cost and favors tiny files. Keep the single-reader
+layout cache and ClassValue metadata. A global plan could retain converters,
+mutable output buffers and application classes. Template sessions compile
+independently, including when header order changes.
+
+The 256-slot post-decode dictionary retained 16 distinct string identities in
+a 1,024-item low-cardinality batch instead of 1,024. Unique input retained
+1,024 either way, plus dictionary overhead. This cannot remove initial decoding.
+StoreMatrix's skip case allocated 193.6 B/row vs 311.3 for unique values.
+Keep indexed length checks for skipped strings. Dropping unselected entries
+during the first pass would break later backward references or force a replay.
+
+**Tokenizer.** TokenProbe verified the same row, cell type and content checksum
+in 22.46 ms for the fixed ASCII grammar vs 160.12 ms with StAX. The fixture
+tokenizer omits namespace, entity, rich-text and formula handling, XML validity
+and resource checks. Its large advantage on this workload cannot justify
+accepting general user files. Keep StAX and the existing CSV parser.
+
+**Same-process XLSX comparison.** Compile PairedExcel into both class
+directories and run it with both directories as arguments, then reverse their
+order. The probe alternates implementations on the same workbook, measures
+current-thread CPU time and reports medians over seven trials. The 3,000-row
+fixture used 82 source cells. With 24e65e1 loaded first, the old/new narrow
+results were 125.87/122.23 ms and wide results 119.38/138.53 ms. Reversing
+load order gave old/new narrow 142.50/170.56 and wide 160.28/164.43 ms.
+Wide performance remains a concern. No improvement is claimed.
+
+**Queue experiments.** PipelineProbe uses 60,000 integers, an ordered
+checksum, a 256-entry queue and a variable simulated sink. Input-only read
+was 1.24 ms. Parse includes file I/O. Handoff includes publication and waiting.
+Sink includes verification and artificial delay. Medians overlap across
+threads and do not sum to elapsed time. All values below are milliseconds.
+
+| Variant | Total | Read + parse | Transform | Handoff | Simulated write |
+|---|---:|---:|---:|---:|---:|
+| ArrayBlockingQueue | 62.96 | 18.96 | 3.43 | 26.93 | 21.11 |
+| 32-item block | 30.98 | 11.47 | 2.44 | 9.95 | 19.70 |
+| Recycled 32-item block | 61.13 | 30.73 | 4.65 | 17.26 | 25.04 |
+| Adaptive watermark | 213.21 | 12.05 | 3.13 | 194.04 | 17.65 |
+| Rate-based watermark | 410.35 | 14.62 | 3.92 | 388.75 | 21.79 |
+| SPSC ring | 51.25 | 10.82 | 3.20 | 27.68 | 17.55 |
+
+The block cases can hold more payload at equal queue depth. Compare also
+the equal-row-budget ImportWorkload results. Full and empty cancellation
+probes passed, but the experimental queue lacks the production adapter's
+transaction and failure matrix. The SPSC ring was slower in another run
+(63.18 vs 60.74 ms). For four waves of four file scans, fixed 1/2/4 lanes
+took 123/193/233 ms and feedback-driven concurrency 169 ms. A previous
+run favored four lanes. Keep an explicit resource budget, bounded queues
+and optional block handoff. No automatic tuning or new queue was enabled.
