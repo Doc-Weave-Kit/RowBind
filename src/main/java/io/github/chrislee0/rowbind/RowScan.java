@@ -83,6 +83,16 @@ final class RowScan<T> {
 
     byte mode(int column) { return plan == null ? RowBuffer.TEXT : plan.mode(plan.slot(column)); }
 
+    boolean slice(int column, char[] chars, int start, int size) throws IOException {
+        if (plan == null) return false;
+        int slot = plan.slot(column);
+        if (!NumberSlice.parse(buffer,slot,plan.mode(slot),chars,start,size,excel,date1904)) return false;
+        if (size > limits.cellChars || (rowChars += size) > limits.recordBytes)
+            throw new IOException("Decoded row limit exceeded");
+        nonempty = true;
+        return true;
+    }
+
     private int deferredNumbers;
 
     boolean binary(int column, double value, boolean flag) throws IOException {

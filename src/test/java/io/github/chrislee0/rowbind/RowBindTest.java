@@ -57,6 +57,7 @@ public final class RowBindTest {
             formulas(xlsx);
             binary(xlsb);
             nativeBinary(xlsb);
+            nativeXml(xlsx);
             numericBinding(xlsb);
             streaming(csv,xlsx,xlsb);
             iterators(csv,xlsx,xlsb);
@@ -781,6 +782,36 @@ public final class RowBindTest {
         Short boxedShort;
         byte tiny;
         Byte boxedByte;
+    }
+
+    private static void nativeXml(Path file) throws Exception {
+        String prefix = "<c r=\"AA4\"><v>", suffix = "</v></c>";
+        for (String s : Arrays.asList("1<!--a-->2<![CDATA[3]]>","9223372036854775807",
+                "-9223372036854775808","2.0E2","0004")) {
+            Fixtures.workbook(file,3,false,prefix+s+suffix);
+            String text = s.startsWith("1<") ? "123" : s;
+            long expected = new java.math.BigDecimal(text).longValueExact();
+            eq(expected,RowBind.read(file,Base.class).sheet(1).read(1).get(0).id);
+            try (RowCursor<Object[]> c = RowBind.raw(file).sheet(1).limit(1).reusingCursor(
+                    new ProjectedColumn("id",Long.class),new ProjectedColumn("id",String.class))) {
+                eq(Arrays.asList(expected,text),Arrays.asList(c.next()));
+            }
+        }
+        for (String text : Arrays.asList("-0.0","0.123","1.234567890123456789","1.23E-5")) {
+            Fixtures.workbook(file,3,false,prefix+text+suffix);
+            eq(Double.parseDouble(text),RowBind.read(file,Floating.class).sheet(1).read(1).get(0).id);
+        }
+        for (String text : Arrays.asList("59.99999999999","61.00000015625","-0.25","45000.123456789123")) {
+            Fixtures.workbook(file,3,false,prefix+text+suffix);
+            eq(ProjectedColumn.decoder(LocalDateTime.class).decode(text,true,false),
+                    RowBind.read(file,Serial.class).sheet(1).read(1).get(0).id);
+        }
+        Fixtures.workbook(file,3,false,prefix+"60"+suffix);
+        expect(IllegalArgumentException.class,() -> RowBind.read(file,Serial.class).sheet(1).read(1),"Row 4");
+        Fixtures.workbook(file,3,false,prefix+"9223372036854775808"+suffix);
+        expect(IllegalArgumentException.class,() -> RowBind.read(file,Base.class).sheet(1).read(1),"column 27");
+        Fixtures.workbook(file,3,false,prefix+"123"+suffix);
+        eq(124L,RowBind.read(file,Base.class).sheet(1).map("id",v -> "124","ID").read(1).get(0).id);
     }
 
     static class Floating { double id; }

@@ -13,6 +13,8 @@ import javax.xml.stream.XMLStreamReader;
 /** One streaming cursor per open package part. */
 final class Xml implements Closeable {
     private final int limit;
+    private final char[] scalar = new char[64];
+    private int scalarLength;
     private final InputStream input;
     private final XMLStreamReader reader;
 
@@ -78,6 +80,43 @@ final class Xml implements Closeable {
         }
         throw new IOException("Missing " + name + " on " + reader.getLocalName());
     }
+
+    // StAX may recycle its backing array on next(). Keep only a short, owned slice
+    // across events. Spill to text for longer values or fragmented large input.
+    String readScalar() throws XMLStreamException {
+        scalarLength = 0;
+        StringBuilder longValue = null;
+        while (true) {
+            switch (reader.next()) {
+                case XMLStreamConstants.CHARACTERS:
+                case XMLStreamConstants.CDATA:
+                case XMLStreamConstants.SPACE:
+                case XMLStreamConstants.ENTITY_REFERENCE:
+                    int n = reader.getTextLength();
+                    if (n > limit-scalarLength) throw new XMLStreamException("Cell limit exceeded");
+                    if (scalarLength+n <= scalar.length) {
+                        System.arraycopy(reader.getTextCharacters(),reader.getTextStart(),scalar,scalarLength,n);
+                    } else {
+                        if (longValue == null) longValue = new StringBuilder().append(scalar,0,scalarLength);
+                        longValue.append(reader.getTextCharacters(),reader.getTextStart(),n);
+                    }
+                    scalarLength += n;
+                    break;
+                case XMLStreamConstants.END_ELEMENT:
+                    return longValue == null ? null : longValue.toString();
+                case XMLStreamConstants.COMMENT:
+                case XMLStreamConstants.PROCESSING_INSTRUCTION:
+                    break;
+                default: throw new XMLStreamException("Expected scalar content",reader.getLocation());
+            }
+        }
+    }
+
+    boolean bindScalar(RowScan<?> scan,int column) throws IOException {
+        return scan.slice(column,scalar,0,scalarLength);
+    }
+
+    String scalarText() { return new String(scalar,0,scalarLength); }
 
     /** Avoid a builder for the usual single text event. StAX can split entities and long values. */
     String text() throws XMLStreamException {

@@ -4,9 +4,6 @@
 
 ### Typed binding on the shared RowBuffer
 
-  - [ ] XLSX typed binding: parse numeric values directly from StAX character slices where safe; handle fragmented events and buffer lifetime. Preserve lexical text for string mappings, converters, multiple target mappings and exact decimal semantics.
-  - [ ] Shared numeric conversion engine: range-checked primitive parsing for byte/short/int/long and appropriate floating-point/boolean conversions, with exact decimal/scientific notation fallback where required.
-  - [ ] Shared Excel date serial engine: prioritize XLSB binary dates and XLSX numeric text dates; avoid String and BigDecimal intermediates where safe, construct target date/time types directly, and coordinate with java.util.Date support. Preserve 1900/1904 epochs, fictitious 1900-02-29 rejection, negative serials, millisecond rounding and day rollover; fall back to exact decimal conversion at uncertain boundaries and preserve converter behavior.
   - [ ] CSV integration after Excel performance work: reuse the typed buffer and common numeric parsers directly on character slices; preserve overflow, malformed input, quoting, cross-buffer fields and textual representations, with fallback for converters.
   - [ ] Validate incrementally: retain Java 8 and zero core dependencies; test DTO, raw RowView and direct Bulk Copy projection, mixed types, multiple target mappings, formulas, converters and boundary values. Benchmark date-heavy, numeric-heavy, text-heavy, narrow and wide workbooks before/after, including allocation, GC and throughput. No performance claims without measurements.
 - [ ] Excel unmapped strings: avoid unnecessary shared-string retrieval, decoding and allocation where possible while preserving index validation, formula checks, nonempty-row semantics and resource limits.

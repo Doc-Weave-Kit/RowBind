@@ -72,7 +72,7 @@ final class Xlsx extends Excel {
         String type = xml.attr("t");
         String value = null;
         String expression = null;
-        boolean formula = false;
+        boolean formula = false, scalar = false;
         boolean capture = sink.wants(col) || "s".equals(type);
         String tag;
         while ((tag = xml.child("c")) != null) {
@@ -83,15 +83,23 @@ final class Xlsx extends Excel {
             } else if (!capture && !formula && ("is".equals(tag) || "v".equals(tag))) {
                 if (xml.skipValue()) sink.markNonempty();
             } else if ("is".equals(tag)) {
+                scalar = false;
                 value = xml.richText("is");
             } else if ("v".equals(tag)) {
-                value = xml.text();
+                boolean numeric = !formula && sink.mode(col) > RowBuffer.TEXT &&
+                        (type == null || "n".equals(type) || "b".equals(type));
+                value = numeric ? xml.readScalar() : xml.text();
+                scalar = value == null;
             }
         }
         if (expression != null) {
             if (expression.isEmpty()) throw formulaError(row,col,"formula text unavailable");
             sink.put(col,expression,RowView.Kind.FORMULA);
             return;
+        }
+        if (scalar) {
+            if (!formula && xml.bindScalar(sink,col)) return;
+            value = xml.scalarText();
         }
         if (formula) validateResult(row, col, type, value);
         if (value == null) {
