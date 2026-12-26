@@ -1,12 +1,5 @@
 # Remaining work
 
-## P0 — Safe SQL Server connection unwrapping
-
-- [ ] Resolve the Microsoft JDBC connection before constructing `SQLServerBulkCopy`, supporting native connections and JDBC pool/container wrappers (Spring, HikariCP, Tomcat, Liberty). Prefer a direct compatible connection or standard JDBC `unwrap` to a driver-supported type. Do not add mandatory container dependencies.
-- [ ] Avoid recursive wrapper traversal. If fallback traversal is needed, use an iterative loop with identity-based visited tracking and a hard maximum depth (e.g. 16); fail fast on self-return, cycles, null, unsupported wrappers or depth exhaustion. Never retry the same wrapper/type indefinitely. Preserve original exceptions and report wrapper/driver class and classloader details without credentials. Document that a broken third-party unwrap implementation may itself recurse internally; do not attempt unbounded recovery.
-- [ ] Keep original connection ownership and transaction semantics: use the resolved native connection only for Bulk Copy; never independently close it, change its transaction settings or acquire a replacement connection. Commit/rollback/close via the original lease for locally owned transactions; leave borrowed/managed transactions to their owner. Diagnose driver classloader mismatch rather than unsafe casts or blind reflection.
-- [ ] Add offline regression tests for native pass-through, successful wrapper unwrap, unsupported unwrap, null/self-return, cyclic/deep wrappers where applicable, exception propagation and connection ownership. Update English and Chinese import/container guides; document that real Liberty/SQL Server compatibility requires deployment verification.
-
 ## P1 — DTO field mapping controls
 
 - [ ] Add fluent `RowBind<T>.autoMapping(boolean enabled)` with `true` as the backward-compatible default. `autoMapping(true)` retains implicit field-name matching plus explicit `map(...)` overrides; `autoMapping(false)` maps only explicitly selected DTO fields. Unselected fields retain Java initializers/defaults. A field-level converter or format alone should not implicitly opt a field into explicit-only mode; require an explicit source mapping.

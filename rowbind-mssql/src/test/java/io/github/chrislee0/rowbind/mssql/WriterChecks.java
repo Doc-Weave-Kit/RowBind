@@ -29,6 +29,7 @@ final class WriterChecks {
                 new Class<?>[]{Connection.class},(proxy,method,args) -> {
                     calls.add(method.getName());
                     switch (method.getName()) {
+                        case "unwrap": throw new java.sql.SQLFeatureNotSupportedException();
                         case "setAutoCommit": check(Boolean.FALSE.equals(args[0])); break;
                         case "commit": case "close": case "abort": break;
                         case "rollback": if (failRollback) throw rollbackError; break;

@@ -98,6 +98,16 @@ callbacks, pool waits, driver calls or cleanup can outlive a shutdown deadline.
 和连接淘汰的独占数据源才能启用 abortOnCancel，必须使用独立清理池。
 取消无法撤回已提交的窗口，在途提交结果可能未知。任务退出时仍需检查生产者是否终止。
 
+### JDBC wrappers / JDBC 连接包装
+
+For a Spring, HikariCP, Tomcat or Liberty wrapper, RowBind accepts the driver's native connection or its own pool proxy directly. Otherwise it requests JDBC `unwrap(SQLServerConnection.class)` and, if that throws, tries `ISQLServerConnection.class` once. Null, self and unsupported delegates fail immediately. RowBind never follows wrapper chains itself. A broken pool may still recurse inside its own unwrap implementation. Check both classloaders in the diagnostic and avoid duplicate driver installations.
+
+Use a dedicated local DataSource for RowBind-managed transactions. Pass the transaction-bound Connection for Spring/JTA. Only Bulk Copy receives the resolved handle. The original lease retains transaction and close responsibilities. Verify pool enlistment and rollback on the actual Liberty and SQL Server deployment.
+
+Spring、HikariCP、Tomcat 和 Liberty 的包装连接需要支持标准 JDBC 解包。驱动原生连接及其自带的池代理可直接使用。对其他连接，先请求具体类，抛异常时再尝试驱动接口一次。返回空值、自身或不受支持的代理会立即失败。RowBind 不递归遍历包装链，第三方实现内部的递归仍需由连接池修复。检查异常中的类加载器信息，避免重复加载驱动。
+
+独立本地事务可传入 DataSource。Spring/JTA 事务请传入已绑定事务的 Connection。解包结果仅交给 Bulk Copy，事务和关闭权限仍归原连接的拥有者。请在目标 Liberty 与 SQL Server 环境验证事务登记和回滚。
+
 ### Optional resource deadlines / 可选的资源时限
 
 Prefer pool-native acquisition and network timeouts. For a dedicated local

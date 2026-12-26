@@ -94,6 +94,8 @@ CREATE TABLE dbo.ImportTemp (
 );
 ```
 
+RowBind 支持 Microsoft 原生连接，并通过 JDBC `unwrap` 解析兼容的池包装。Spring/JTA 事务应传入已绑定事务的 Connection。解包结果只交给 Bulk Copy，不另取连接。请在实际连接池和驱动上验证回滚，详见[容器诊断](CONTAINERS.md)。
+
 ### 2.1 直接导入文件
 
 如果每条源记录写入一行，只需要列名匹配和类型转换，使用 `DirectImport.java` 即可。它不依赖前面的 DTO 或 Mapper。运行 `DirectImport.run(file, dataSource)`。若需指定工作表、表头行、字符集、取消检查或全局文本转换，传入配置过的 `RowBind.raw(file)`。也可将 DataSource 换成调用方持有的 Connection。

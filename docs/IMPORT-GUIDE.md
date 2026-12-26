@@ -94,6 +94,8 @@ CREATE TABLE dbo.ImportTemp (
 );
 ```
 
+RowBind accepts native Microsoft connections and resolves compatible pool wrappers using JDBC `unwrap`. Pass the transaction-bound Connection for Spring/JTA. Only Bulk Copy uses the resolved handle. RowBind never opens a replacement connection. Verify rollback on the deployed pool and driver. See [container diagnostics](CONTAINERS.md).
+
 ### 2.1 Direct file import
 
 Use `DirectImport.java` when each input produces one output with header matching and type conversion. It is independent of the earlier DTO and Mapper. Call `DirectImport.run(file, dataSource)`. Pass a configured `RowBind.raw(file)` for sheet, header row, charset, cancellation or global text conversion. A caller-owned Connection can replace DataSource.

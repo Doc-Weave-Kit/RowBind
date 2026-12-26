@@ -62,6 +62,7 @@ public final class AdapterChecks {
         validationLevels();
         cachedMetadata();
         ColumnTypeChecks.run();
+        ConnectionChecks.run();
         SqlServerChecks.offlineWindows();
         WriterChecks.run();
         System.out.println(checks + " adapter checks passed");

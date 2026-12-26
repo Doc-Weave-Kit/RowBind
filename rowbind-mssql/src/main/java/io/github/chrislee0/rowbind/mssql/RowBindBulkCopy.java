@@ -383,7 +383,7 @@ public final class RowBindBulkCopy {
     }
 
     private void send(Connection connection, IteratorBulkData data) throws SQLException {
-        try (SQLServerBulkCopy bulk = new SQLServerBulkCopy(connection)) {
+        try (SQLServerBulkCopy bulk = new SQLServerBulkCopy(BulkConnection.resolve(connection))) {
             bulk.setBulkCopyOptions(options());
             bulk.setDestinationTableName(table);
             data.addMappings(bulk);
