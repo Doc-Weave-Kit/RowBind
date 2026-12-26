@@ -369,12 +369,12 @@ public final class RowBindBulkCopy {
         }
         if (stats == null)
             return capacity == 0 ? new BulkInput(factory.open(),config,null)
-                    : new BulkInput(capacity,factory,config,owned,null);
+                    : new BulkInput(capacity,commitEvery,factory,config,owned,null);
         if (stats.metrics == null)
             return capacity == 0 ? new BulkInput.Reporting(factory.open(),config,stats)
-                    : new BulkInput.Reporting(capacity,factory,config,owned,stats);
+                    : new BulkInput.Reporting(capacity,commitEvery,factory,config,owned,stats);
         return capacity == 0 ? new BulkInput.Detailed(factory.open(),config,stats)
-                : new BulkInput.Detailed(capacity,factory,config,owned,stats);
+                : new BulkInput.Detailed(capacity,commitEvery,factory,config,owned,stats);
     }
 
     private void checkArrayInput() {
@@ -463,10 +463,9 @@ public final class RowBindBulkCopy {
                             send(sender,connection,data,input.metrics);
                             long count = data.rowsRead();
                             if (count == 0) throw new SQLException("Bulk copy did not consume a pending row");
-                            // Preserve synchronous commit windows without reading ahead.
-                            boolean probe = capacity != 0 || count < window;
-                            more = probe && input.hasNext();
-                            if (count < window && more)
+                            // A full window must not depend on the next row becoming available.
+                            boolean full = count == window;
+                            if (!full && input.hasNext())
                                 throw new SQLException("Bulk copy stopped before the end of its window");
                             input.beginCommit();
                             if (input.metrics == null) connection.commit();
@@ -480,7 +479,7 @@ public final class RowBindBulkCopy {
                             input.outcome = ImportReport.Outcome.LOCAL;
                             input.progress();
                             total += count;
-                            if (!probe) more = input.hasNext();
+                            more = full && input.hasNext();
                         } while (more);
                         return total;
                     } catch (SQLException | RuntimeException | Error failure) {

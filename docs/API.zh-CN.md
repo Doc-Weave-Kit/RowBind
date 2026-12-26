@@ -104,7 +104,9 @@ try (RowCursor<Object[]> rows = RowBind.read(path, RecordSplitIterator.SourceRec
 | USE_NULL | 引用字段置空，基本类型报错。 |
 | USE_DEFAULT | 保留对象中原来的初始化值。 |
 
-`errorPolicy(RowBind.ErrorPolicy.COLLECT).errorLimits(50,1000)` 最多保留 50 条，在第 1,000 个错误时终止。默认保留 100 条，无终止阈值。样本含工作表、行列、表头、字段、最多 128 个原始字符和原因，可能包含敏感内容。格式损坏、I/O、公式策略、构造器及取消异常均直接抛出。
+`errorPolicy(RowBind.ErrorPolicy.COLLECT).errorLimits(50,1000)` 最多保留 50 条，在第 1,000 个错误时终止。默认保留 100 条，无终止阈值。样本含工作表、行列、表头、字段及最多 128 个 UTF-16 单元的原文，空单元格的原文为 null。达到保留条数或每次扫描约 256 KiB 的样本预算后停止采样。错误计数和终止阈值继续生效。
+
+**诊断行为变更。** 原异常类名请读 `RowError.causeType`。`cause` 现在仅保留最多 256 个 UTF-16 单元的消息摘要，不包含原始异常链和堆栈。原文和消息均可能含敏感信息。立即失败或达到终止阈值时抛出的异常保留原始原因。格式损坏、I/O、公式策略及构造器异常直接抛出。转换器或计算列抛出的 `CancellationException` 在所有错误策略下均原样传播，不计入坏行。
 
 `formulaPolicy(RowBind.FormulaPolicy.REJECT)` 默认拒绝公式，包括未映射列。CACHED_VALUE 等同 allowFormulas(true)，缓存可能过期，缺失、非法值或错误结果会报错，空文本缓存有效。FORMULA_TEXT 返回 XLSX 存储的表达式，不含前导等号。该模式无法还原没有表达式的共享公式从属单元格或 XLSB 二进制公式。CSV 保留字面值。
 

@@ -110,6 +110,15 @@ public final class BulkColumn {
         if (valueClass.isInstance(value)) {
             if (type == Types.TINYINT && !isTinyint((Short)value))
                 throw configurationError("outside 0–255",null);
+            // Freeze mutable configuration before another thread can observe the writer.
+            if (value instanceof byte[]) return ((byte[])value).clone();
+            if (value instanceof Timestamp) {
+                Timestamp time = (Timestamp)value;
+                Timestamp copy = new Timestamp(time.getTime());
+                copy.setNanos(time.getNanos());
+                return copy;
+            }
+            if (value instanceof Date) return new Date(((Date)value).getTime());
             return value;
         }
         if (!(value instanceof Number) || (type != Types.BIT && !Number.class.isAssignableFrom(valueClass)))

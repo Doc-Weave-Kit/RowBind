@@ -77,6 +77,7 @@ public final class RowBindTest {
             WorkflowChecks.main(args);
             StorageChecks.main(args);
             NativeChecks.main(args);
+            FailurePathChecks.run(csv);
         } finally {
             Files.deleteIfExists(csv);
             Files.deleteIfExists(xlsx);

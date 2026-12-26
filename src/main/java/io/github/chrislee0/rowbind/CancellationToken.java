@@ -49,9 +49,12 @@ public final class CancellationToken implements Runnable {
         return true;
     }
 
-    synchronized void finish() {
+    // Atomically close cancellation admission, including direct cancel() by a job.
+    synchronized boolean finish() {
+        if (cancelled) return false;
         hooks.clear();
         finished = true;
+        return true;
     }
 
     private void invoke(Runnable hook) {

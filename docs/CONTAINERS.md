@@ -49,6 +49,12 @@ ImportTask group = imports.submit(jobs, this::afterAllFiles);
 
 The manager rejects excess groups, reserves up to four workers across groups and
 runs the success callback once on the last worker after all file jobs return.
+The group enters `FINALIZING` before invoking the callback outside the task lock.
+If cancellation wins first, the callback is skipped. During finalization, both
+task and token cancellation return false. Wait for termination before using
+the result. A thrown callback, including a cancellation exception, means
+`FAILED`. Reconcile any external side effects before retrying.
+
 getProgress counts successful files. Cancellation is cooperative. Hooks must
 return immediately. A false shutdown result means work may still be running.
 Keep the executor alive until shutdown returns. Do not submit children and wait
@@ -58,7 +64,10 @@ Do not copy Spring transaction state or connections. Explicitly bind and clear
 any application MDC in finally blocks. Use separate application lifecycle scopes.
 
 每个文件默认同步处理。任务组共享取消令牌，某个文件失败会请求其他文件停止，已提交的数据不会撤销。
-最后一个工作线程在所有文件成功后执行一次后续操作。关闭时先停止任务组，再销毁本地池。
+最后一个工作线程在所有文件成功后进入 `FINALIZING`，在任务锁外执行一次后续操作。
+取消先成功时会跳过回调。进入该阶段后，任务和令牌的取消请求都返回 false，需等待实际结束。
+回调抛出任何异常（包括取消异常）均记为 `FAILED`，重试前请核实已发生的外部操作。
+关闭时先停止任务组，再销毁本地池。
 返回 false 代表退出未确认。不可在同一个满载池中等待子任务，生产者不要持有应用锁或再次借连接。
 不要跨线程传递 Spring 事务或 JDBC 连接，应用自行设置并清理 MDC。容器和 SQL Server 实机未验证。
 

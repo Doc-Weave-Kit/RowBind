@@ -185,6 +185,8 @@ MAX declares up to 2,147,483,647 bytes. Validation uses bounded encoding buffers
 
 For low-level use, pass `new IteratorBulkData(rows, columns, BulkValidation.STRICT, charset)` or `new IteratorBulkData(rows, columns, limit, BulkValidation.STRICT, charset)`. The same precedence applies.
 
+Both `constant(value)` and `defaultValue(value)` copy byte arrays, SQL dates and timestamps when configured. Later edits to the caller's objects cannot change the writer. Treat values passed to computed columns as read-only.
+
 Both `constant(value)` and `defaultValue(value)` convert compatible numbers once during configuration, even with validation disabled. Examples include `tinyint("dataType").constant(0)`, `smallint("score").defaultValue(1)`, `bigint("batch").constant(100)` and `bit("active").constant(1)`. Only 0 and 1 convert to Boolean. Fractional integers, overflow, tinyint outside 0–255 and non-finite values fail early. Use `new BigDecimal("0.1")` for decimal fractions because floating-point conversion preserves the exact binary value. STRICT still checks precision, scale and lengths. Custom array and computed outputs must already use the target Java types. A default fills null cells and still needs a matching source header.
 
 ### 2.2 One-to-one business mapping
@@ -364,6 +366,13 @@ block can be filling and another draining, plus an incoming row. Oversize rows
 fail. This estimate is not a JVM memory cap. Block shells are recycled, rows
 are independent snapshots. Avoid blocks if producing a row needs a previous
 row to be acknowledged. See [measurements](../benchmarks/README.md).
+
+Location tracking for STRICT validation or progress and final reports adds one
+small object per queued row outside the payload estimate. Changing reporting
+does not affect the row size limit. At each `commitEvery(n)` boundary the
+producer flushes a partial block. After the cancellation and failure checks,
+the consumer commits a full window without waiting for the next output.
+The producer can still read ahead. Within a block, keep rows independent.
 
 ### Counters and ownership
 

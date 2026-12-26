@@ -135,6 +135,8 @@ final class RowBuffer {
     }
 
     String diagnostic(int slot) {
+        // Empty slots have no payload. bits may be unallocated or belong to a previous row.
+        if (tags[slot] == EMPTY) return null;
         if (text[slot] != null) return text[slot];
         if (tags[slot] == DECIMAL) return decimals[slot].toString();
         if (tags[slot] == INTEGER || tags[slot] == BOOL) return Long.toString(bits[slot]);

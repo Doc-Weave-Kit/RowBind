@@ -63,6 +63,7 @@ public final class AdapterChecks {
         cachedMetadata();
         ColumnTypeChecks.run();
         OptionalChecks.run();
+        ImportSafetyChecks.run();
         StatisticsChecks.run();
         ConnectionChecks.run();
         MappedChecks.run();

@@ -121,7 +121,7 @@ class BulkInput implements Iterator<Object[]>, AutoCloseable {
         worker = null;
     }
 
-    BulkInput(int capacity, RowBindBulkCopy.CursorFactory source, ImportOptions config, RowCursor<Object[]> owned, ImportStatistics stats) {
+    BulkInput(int capacity, long window, RowBindBulkCopy.CursorFactory source, ImportOptions config, RowCursor<Object[]> owned, ImportStatistics stats) {
         this.config = config;
         this.stats = stats;
         metrics = stats == null ? null : stats.metrics;
@@ -129,7 +129,7 @@ class BulkInput implements Iterator<Object[]>, AutoCloseable {
         try {
             queue = new ArrayBlockingQueue<>(capacity);
             if (config.blockRows > 1) free = new ArrayBlockingQueue<>(capacity);
-            worker = Objects.requireNonNull(config.threads.newThread(() -> produce(source)),"producer thread");
+            worker = Objects.requireNonNull(config.threads.newThread(() -> produce(source,window)),"producer thread");
             if (worker.getState() != Thread.State.NEW) throw new IllegalStateException("Expected a new thread");
             status.producer = new java.lang.ref.WeakReference<>(worker);
             worker.start();
@@ -148,9 +148,9 @@ class BulkInput implements Iterator<Object[]>, AutoCloseable {
         Reporting(RowCursor<Object[]> rows, ImportOptions options, ImportStatistics stats) {
             super(rows,options,stats);
         }
-        Reporting(int capacity, RowBindBulkCopy.CursorFactory source, ImportOptions options,
+        Reporting(int capacity, long window, RowBindBulkCopy.CursorFactory source, ImportOptions options,
                   RowCursor<Object[]> owned, ImportStatistics stats) {
-            super(capacity,source,options,owned,stats);
+            super(capacity,window,source,options,owned,stats);
         }
         @Override void delivered() {
             super.delivered();
@@ -162,9 +162,9 @@ class BulkInput implements Iterator<Object[]>, AutoCloseable {
         Detailed(RowCursor<Object[]> rows, ImportOptions options, ImportStatistics stats) {
             super(rows,options,stats);
         }
-        Detailed(int capacity, RowBindBulkCopy.CursorFactory source, ImportOptions options,
+        Detailed(int capacity, long window, RowBindBulkCopy.CursorFactory source, ImportOptions options,
                  RowCursor<Object[]> owned, ImportStatistics stats) {
-            super(capacity,source,options,owned,stats);
+            super(capacity,window,source,options,owned,stats);
         }
         @Override boolean offer(ArrayBlockingQueue<Object> target, Object item) throws InterruptedException {
             return metrics.offer(target,item);
@@ -249,11 +249,12 @@ class BulkInput implements Iterator<Object[]>, AutoCloseable {
         return bytes;
     }
 
-    private void produce(RowBindBulkCopy.CursorFactory source) {
+    private void produce(RowBindBulkCopy.CursorFactory source, long window) {
         RowCursor<Object[]> opened = null;
         try (RowCursor<Object[]> cursor = opened = stats == null ? source.open() :
                 stats.observeProducer(this,source.open())) {
             Block block = null;
+            long left = window;
             while (!stopping && cursor.hasNext()) {
                 if (config.token != null) config.token.run();
                 else if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
@@ -265,7 +266,8 @@ class BulkInput implements Iterator<Object[]>, AutoCloseable {
                     item = new Located(row,producingRow,producingOrdinal);
                 }
                 if (free == null) { publish(item); continue; }
-                long bytes = payload(row)+(item == row ? 0 : 40);
+                // Budget the row payload independently of optional location metadata.
+                long bytes = payload(row);
                 if (block == null) block = acquire();
                 if (block.bytes + bytes > config.blockBytes && block.size != 0) {
                     publish(block);
@@ -275,7 +277,11 @@ class BulkInput implements Iterator<Object[]>, AutoCloseable {
                     throw new IllegalArgumentException("Async row exceeds block payload limit");
                 block.bytes += bytes;
                 block.rows[block.size++] = item;
-                if (block.size == block.rows.length) {
+                // Flush even a partial block at a commit boundary. Otherwise a producer
+                // waiting for the previous commit could strand that window in its own block.
+                boolean boundary = window > 0 && --left == 0;
+                if (boundary) left = window;
+                if (boundary || block.size == block.rows.length) {
                     publish(block);
                     block = null;
                 }

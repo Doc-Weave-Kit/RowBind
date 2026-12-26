@@ -7,7 +7,7 @@ import static io.github.chrislee0.rowbind.ImportManager.Job;
 
 /** One fail-fast group. No worker waits for a sibling on the same executor. */
 public final class ImportTask {
-    public enum State { RUNNING, CANCELLING, CANCELLED, FAILED, SUCCEEDED }
+    public enum State { RUNNING, CANCELLING, CANCELLED, FAILED, SUCCEEDED, FINALIZING }
     private final CancellationToken token = new CancellationToken();
     private final CountDownLatch done = new CountDownLatch(1);
     private final ImportManager owner;
@@ -89,22 +89,31 @@ public final class ImportTask {
 
     private void exit() {
         if (remaining.decrementAndGet() != 0) return;
+        // Admit publication exactly once, atomically with respect to task and token cancellation.
+        // Never execute application code under the task monitor.
+        boolean publish;
+        synchronized (this) {
+            publish = state == State.RUNNING && token.finish();
+            if (publish) state = State.FINALIZING;
+        }
         try {
-            if (state == State.RUNNING && !token.isCancelled()) success.run();
-        } catch (Throwable e) { fail(e); }
-        finally {
+            if (publish) success.run();
+        } catch (Throwable e) {
+            // Publication has started. Even a CancellationException here is a failed publication.
+            failure = e;
+        } finally {
             synchronized (this) {
                 state = failure != null ? State.FAILED : state == State.CANCELLING || token.isCancelled() ? State.CANCELLED : State.SUCCEEDED;
             }
             // A retained task handle should not retain completed jobs or cancellation closures.
             java.util.Arrays.fill(jobs,null);
             success = null;
-            if (state == State.SUCCEEDED) token.finish();
             owner.finished(this,lanes);
             done.countDown();
         }
     }
 
+    /** Returns false once finalization has been admitted. Wait for its actual outcome. */
     public boolean cancel() {
         synchronized (this) {
             if (state != State.RUNNING) return false;

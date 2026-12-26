@@ -15,6 +15,8 @@ final class RowScan<T> {
     final long budget;
     final ErrorPolicy policy;
     private final int retention;
+    // Per scan, independent of the caller's sample count. Includes an allowance for metadata.
+    private int sampleBudget = 256 * 1024;
     private final long threshold;
     private final Runnable check;
     private final Mapping.Compiler<T> mapping;
@@ -210,12 +212,19 @@ final class RowScan<T> {
         return current != null;
     }
     void error(long row,int col,String field,int slot,RuntimeException cause) {
+        // Cancellation is control flow, including when raised by a user converter.
+        if (cause instanceof java.util.concurrent.CancellationException) throw cause;
         errors++;
         if (policy == ErrorPolicy.FAIL_FAST || (threshold > 0 && errors >= threshold))
             throw new IllegalArgumentException("Row " + row + ", column " + (col+1) + ", field " + field + ": invalid value in "+file+(sheet==null ? "" : " / "+sheet),cause);
-        if (samples.size() < retention)
-            samples.add(new RowError(sheet,col < 0 ? field : header.get(col),field,
-                    slot<0 ? null : buffer.diagnostic(slot),row,col+1,cause));
+        if (samples.size() < retention && sampleBudget > 0) {
+            RowError sample = new RowError(sheet,col < 0 ? field : header.get(col),field,
+                    slot<0 ? null : buffer.diagnostic(slot),row,col+1,cause);
+            int cost = sample.estimatedBytes();
+            if (cost > sampleBudget) { sampleBudget = 0; return; }
+            sampleBudget -= cost;
+            samples.add(sample);
+        }
     }
     void complete() {
         if (buffer == null) throw new IllegalArgumentException("Missing header row " + headerRow);

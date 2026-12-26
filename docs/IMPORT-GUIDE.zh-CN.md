@@ -185,6 +185,8 @@ MAX 声明上限为 2,147,483,647 字节。编码校验使用有界缓冲区，�
 
 低层接口支持 `new IteratorBulkData(rows, columns, BulkValidation.STRICT, charset)` 和 `new IteratorBulkData(rows, columns, limit, BulkValidation.STRICT, charset)`，字符集优先级相同。
 
+`constant(value)` 与 `defaultValue(value)` 在配置时复制 byte[]、java.sql.Date 和 Timestamp。后续修改原对象不会改变写入配置。计算列对输入数组及其中的值只读。
+
 `constant(value)` 与 `defaultValue(value)` 在配置时一次性转换兼容数值，关闭逐行校验也会检查。例如 `tinyint("dataType").constant(0)`、`smallint("score").defaultValue(1)`、`bigint("batch").constant(100)` 和 `bit("active").constant(1)`。仅 0 和 1 能转为布尔值。整数含小数、溢出、tinyint 超出 0–255、非有限数都会提前报错。浮点数转换保留二进制实际值，十进制小数建议写成 `new BigDecimal("0.1")`。STRICT 仍检查精度、小数位数和长度。自定义数组及计算列需自行返回目标 Java 类型。默认值只填补空值，来源列仍须匹配表头。
 
 ### 2.2 一对一业务映射
@@ -362,6 +364,10 @@ RowBindBulkCopy.into("dbo.ImportTemp").columns(
 每块最多 64 行，估算负载上限 256 KiB。另有正在填充、消费的块和当前行。
 单行超限会报错。估算值并非堆内存上限。块容器可复用，行数据独立快照。
 如果生成下一行需要等待前一行被消费，请勿使用分块。参见[实测](../benchmarks/README.md)。
+
+STRICT、进度和最终报告所需的定位对象在估算负载之外，每条排队的输出最多增加一个小对象。开启报告不会改变单行限制。
+使用 `commitEvery(n)` 时，到达提交边界会交付尚未填满的块。消费者完成取消和失败检查后即可提交满窗口，无需等待下一条输出。
+生产者仍可预读，同一块内的行要保持独立。
 
 ### 计数与所有权
 

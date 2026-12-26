@@ -106,7 +106,9 @@ A cursor owns a single typed row buffer. Header compilation combines source-colu
 | USE_NULL | Set a reference field to null. A primitive field fails. |
 | USE_DEFAULT | Keep the bean's initialized value and continue. |
 
-Use `errorPolicy(RowBind.ErrorPolicy.COLLECT).errorLimits(50, 1000)` to retain up to 50 examples and fail on the 1,000th error. Defaults are 100 samples and no threshold. Samples include the source sheet, one-based position, header, field, up to 128 raw characters and cause. Treat these as potentially sensitive. Structural, I/O, formula policy, constructor and cancellation failures always propagate.
+Use `errorPolicy(RowBind.ErrorPolicy.COLLECT).errorLimits(50, 1000)` to retain up to 50 examples and fail on the 1,000th error. Defaults are 100 samples and no threshold. Samples include the source sheet, one-based position, header, field and up to 128 UTF-16 units of raw text. Empty slots have null raw text. The scan stops retaining samples at the configured count or an estimated 256 KiB sample budget, whichever comes first. Counting and the failure threshold continue independently.
+
+**Diagnostic change.** Use `RowError.causeType` for the original exception class name. `cause` now holds a stackless summary with up to 256 UTF-16 units of message, without the original exception chain. Treat both raw text and messages as sensitive. Fail-fast and threshold exceptions preserve the original cause. Structural, I/O, formula policy and constructor failures propagate. A `CancellationException` from a converter or computed column propagates unchanged under every error policy and does not count as a bad row.
 
 `formulaPolicy(RowBind.FormulaPolicy.REJECT)` is the default, including unbound columns. CACHED_VALUE is equivalent to allowFormulas(true). A cache can be stale. Missing, invalid or error caches fail. An empty cached text result is valid. FORMULA_TEXT returns the stored XLSX expression without a leading equals sign. Shared followers without an expression and XLSB formulas are unsupported in this mode. CSV remains literal.
 
