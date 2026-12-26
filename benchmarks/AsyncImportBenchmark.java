@@ -30,13 +30,14 @@ public final class AsyncImportBenchmark {
             }
             List<BulkColumn> columns = Arrays.asList(integer("id"),nvarchar("name",10));
             BulkSchema schema = new BulkSchema(columns);
-            for (int capacity : new int[]{0,64,1024}) {
+            for (int capacity : new int[]{0,64,1024,-64}) {
                 AtomicLong produced = new AtomicLong();
                 RowBindBulkCopy writer = RowBindBulkCopy.into("dbo.Stage").columns(columns);
-                if (capacity>0) writer = writer.async(capacity,task -> new Thread(() -> {
+                if (capacity!=0) writer = writer.async(Math.abs(capacity),task -> new Thread(() -> {
                     long start = bytes();
                     try { task.run(); } finally { produced.set(bytes()-start); }
                 }));
+                if (capacity < 0) writer = writer.asyncBlocks(16,64,65536);
                 long[] times = new long[5], allocations = new long[5];
                 long collections = 0;
                 for (int sample=-2;sample<5;sample++) {
@@ -58,7 +59,7 @@ public final class AsyncImportBenchmark {
                 }
                 Arrays.sort(times);
                 Arrays.sort(allocations);
-                System.out.printf(Locale.ROOT,"queue %d %.0f rows/s %.1f B/row %d GC%n",capacity,
+                System.out.printf(Locale.ROOT,"%s %.0f rows/s %.1f B/row %d GC%n",capacity<0?"blocks 16x64":"queue "+capacity,
                         N*1e9/times[2],allocations[2]/(double)N,gc()-collections);
             }
         } finally { Files.deleteIfExists(file); }

@@ -267,3 +267,12 @@ values for defaults and constants. Blank source cells already decode as null.
 Computed columns run last in declaration order with a borrowed read-only array.
 Explicit arrays bypass these rules. Use `copy.map(row -> new Object[]{row.longValue(0)}).write(pool,file)`
 or `copy.transform(MyIterator::new).write(pool,file)` to control all output columns.
+
+### Optional block handoff
+
+`writer.threadFactory(factory).asyncBlocks(8,64,262144)` queues eight blocks
+of at most 64 rows with a 256 KiB estimated payload per block. One additional
+block can be filling and another draining, plus an incoming row. Oversize rows
+fail. This estimate is not a JVM memory cap. Block shells are recycled, rows
+are independent snapshots. Avoid blocks if producing a row needs a previous
+row to be acknowledged. See [measurements](../benchmarks/README.md).

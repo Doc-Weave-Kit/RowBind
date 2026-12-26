@@ -44,7 +44,7 @@ final class Xlsx extends Excel {
             String tag;
             while ((tag = xml.child("row")) != null) {
                 if (!"c".equals(tag)) continue;
-                String ref = xml.attr("r");
+                String ref = xml.cellReference();
                 int col = ref == null ? nextColumn : column(ref);
                 if (col < nextColumn || col >= 16384 || col >= sink.limits.columns) throw new IOException("Invalid cell position: " + ref);
                 if ((++visited & 63) == 0) sink.checkpoint();
@@ -69,7 +69,7 @@ final class Xlsx extends Excel {
 
     private void cell(Xml xml, SharedStrings table, long row, int col, RowScan<?> sink)
             throws IOException, XMLStreamException {
-        String type = xml.attr("t");
+        String type = xml.cellType;
         String value = null;
         String expression = null;
         boolean formula = false, scalar = false;

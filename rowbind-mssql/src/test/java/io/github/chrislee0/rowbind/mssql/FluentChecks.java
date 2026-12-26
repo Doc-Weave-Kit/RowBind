@@ -28,6 +28,15 @@ final class FluentChecks {
                 writer.transform(i -> Collections.<Object[]>emptyList().iterator()).write(session.pool,file)!=0)
                 throw new AssertionError();
         } finally { Files.delete(file); }
+        try (BulkInput input = RowBindBulkCopy.into("t").columns(integer("id")).asyncBlocks(1,3,400)
+                .open(() -> RowBind.raw(ids).reusingCursor(id))) {
+            for (int i=1;i<=5;i++) if (!input.next()[0].equals(i)) throw new AssertionError();
+            if (input.hasNext()) throw new AssertionError();
+        }
+        try (BulkInput input = RowBindBulkCopy.into("t").columns(integer("id")).asyncBlocks(1,3,64)
+                .open(() -> RowBind.raw(ids).reusingCursor(id))) {
+            input.hasNext(); throw new AssertionError();
+        } catch (IllegalArgumentException expected) { }
         System.out.println("Fluent API checks passed");
     }
 }

@@ -70,6 +70,20 @@ final class Xml implements Closeable {
         return reader.isEndElement() && tag.equals(reader.getLocalName());
     }
 
+    // Most worksheet cells have only r, or r and t. Inspect both in one pass.
+    String cellType;
+    String cellReference() {
+        String ref = null;
+        cellType = null;
+        for (int i=0, n=reader.getAttributeCount(); i<n; i++) {
+            String key = reader.getAttributeLocalName(i);
+            if (reader.getAttributeNamespace(i) != null && !reader.getAttributeNamespace(i).isEmpty()) continue;
+            if ("r".equals(key)) ref = reader.getAttributeValue(i);
+            else if ("t".equals(key)) cellType = reader.getAttributeValue(i);
+        }
+        return ref;
+    }
+
     String attr(String name) {
         return reader.getAttributeValue(null, name);
     }

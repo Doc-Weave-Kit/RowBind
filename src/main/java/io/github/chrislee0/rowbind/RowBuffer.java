@@ -12,10 +12,25 @@ final class RowBuffer {
     RowView.Kind[] kinds;
     private final byte[] tags;
     private long[] bits;
+    private java.math.BigDecimal[] decimals;
+    private int[] dirty;
+    private int used;
+    private LocalDateTime[] dates;
+
+    void decimal(int slot, java.math.BigDecimal value) {
+        if (decimals == null) decimals = new java.math.BigDecimal[tags.length];
+        decimals[slot] = value;
+        set(slot,DECIMAL,0);
+    }
+
+    private void mark(int slot) {
+        if (dirty != null && tags[slot] == EMPTY) dirty[used++] = slot;
+    }
 
     RowBuffer(int size, boolean raw) {
         text = new String[size];
         tags = raw ? null : new byte[size];
+        if (!raw && size >= 256) dirty = new int[size];
         if (raw) kinds = new RowView.Kind[size];
     }
 
@@ -30,12 +45,14 @@ final class RowBuffer {
     }
 
     void set(int slot, String value) {
+        mark(slot);
         tags[slot] = TEXT;
         text[slot] = value;
     }
 
     void set(int slot, byte tag, long payload) {
         if (bits == null) bits = new long[tags.length];
+        mark(slot);
         tags[slot] = tag;
         bits[slot] = payload;
     }
@@ -47,6 +64,7 @@ final class RowBuffer {
         if (type == Long.class || type == long.class || type == Integer.class || type == int.class
                 || type == Byte.class || type == byte.class || type == Short.class || type == short.class)
             return INTEGER;
+        if (type == java.math.BigDecimal.class) return DECIMAL;
         if (type == Double.class || type == double.class) return REAL;
         if (type == Float.class || type == float.class) return FLOAT;
         if (type == Boolean.class || type == boolean.class) return BOOL;
@@ -55,11 +73,12 @@ final class RowBuffer {
         return TEXT;
     }
 
-    static final byte FLOAT = 6;
+    static final byte FLOAT = 6, DECIMAL = 7;
 
     Object nativeValue(int slot, Class<?> target, boolean date1904, ZoneId zone) {
         long value = bits[slot];
         switch (tags[slot]) {
+            case DECIMAL: return decimals[slot];
             case BOOL: return value != 0;
             case INTEGER:
                 if (target == Long.class || target == long.class) return value;
@@ -73,7 +92,11 @@ final class RowBuffer {
             case REAL: return Double.longBitsToDouble(value);
             case FLOAT: return (float)Double.longBitsToDouble(value);
             case SERIAL:
-                LocalDateTime local = Values.excelDate(Double.longBitsToDouble(value),date1904);
+                LocalDateTime local = dates == null ? null : dates[slot];
+                if (local == null) {
+                    local = Values.excelDate(Double.longBitsToDouble(value),date1904);
+                    if (dates != null) dates[slot] = local;
+                }
                 if (target == LocalDate.class) return local.toLocalDate();
                 if (target == LocalTime.class) return local.toLocalTime();
                 if (target == Date.class) return Date.from(local.atZone(zone).toInstant());
@@ -84,11 +107,26 @@ final class RowBuffer {
 
     String diagnostic(int slot) {
         if (text[slot] != null) return text[slot];
+        if (tags[slot] == DECIMAL) return decimals[slot].toString();
         if (tags[slot] == INTEGER || tags[slot] == BOOL) return Long.toString(bits[slot]);
         return Xlsb.numberText(Double.longBitsToDouble(bits[slot]));
     }
 
+    void shareDates() { dates = new LocalDateTime[tags.length]; }
+
     void reset() {
+        if (dirty != null) {
+            while (used > 0) {
+                int slot = dirty[--used];
+                tags[slot] = EMPTY;
+                text[slot] = null;
+                if (decimals != null) decimals[slot] = null;
+                if (dates != null) dates[slot] = null;
+            }
+            return;
+        }
+        if (decimals != null) Arrays.fill(decimals,null);
+        if (dates != null) Arrays.fill(dates,null);
         Arrays.fill(text,null);
         if (tags != null) Arrays.fill(tags,EMPTY);
         if (kinds != null) Arrays.fill(kinds,null);

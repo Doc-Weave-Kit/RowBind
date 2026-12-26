@@ -266,3 +266,10 @@ RowBindBulkCopy.into("dbo.ImportTemp").columns(
 只读访问借用数组。自行输出数组时跳过投影规则，用
 `copy.map(row -> new Object[]{row.longValue(0)}).write(pool,file)` 或
 `copy.transform(MyIterator::new).write(pool,file)` 控制全部目标列。
+
+### 可选分块传递
+
+`writer.threadFactory(factory).asyncBlocks(8,64,262144)` 的队列容纳 8 块，
+每块最多 64 行，估算负载上限 256 KiB。另有正在填充、消费的块和当前行。
+单行超限会报错。估算值并非堆内存上限。块容器可复用，行数据独立快照。
+如果生成下一行需要等待前一行被消费，请勿使用分块。参见[实测](../benchmarks/README.md)。

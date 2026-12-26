@@ -49,7 +49,17 @@ public final class RowBindBulkCopy {
     public RowBindBulkCopy async(int capacity, ThreadFactory threads) {
         if (capacity < 1) throw new IllegalArgumentException("Expected positive queue capacity");
         return new RowBindBulkCopy(table,schema,batchSize,timeout,tableLock,keepNulls,commitEvery,
-                validation,capacity,config).threadFactory(threads);
+                validation,capacity,config).with(c -> {
+                    c.threads = Objects.requireNonNull(threads);
+                    c.blockRows = 1;
+                });
+    }
+
+    /** Bounded queue of blocks. The byte budget estimates payload, not JVM heap. */
+    public RowBindBulkCopy asyncBlocks(int blocks, int rows, long bytesPerBlock) {
+        if (rows < 2 || bytesPerBlock < 32L + 8L*rows)
+            throw new IllegalArgumentException("Invalid block limits");
+        return async(blocks).with(c -> { c.blockRows = rows; c.blockBytes = bytesPerBlock; });
     }
 
     private RowBindBulkCopy with(Consumer<ImportOptions> change) {

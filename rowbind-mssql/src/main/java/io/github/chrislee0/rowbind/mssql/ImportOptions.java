@@ -6,6 +6,8 @@ import java.util.function.Consumer;
 
 /** Only modified before publication by the immutable writer. */
 final class ImportOptions {
+    int blockRows = 1;
+    long blockBytes;
     ThreadFactory threads;
     Runnable check;
     CancellationToken token;
@@ -14,6 +16,8 @@ final class ImportOptions {
     Consumer<ImportReport> report;
     ImportOptions() {}
     ImportOptions(ImportOptions other) {
+        blockRows = other.blockRows;
+        blockBytes = other.blockBytes;
         threads = other.threads;
         check = other.check;
         token = other.token;

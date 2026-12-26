@@ -17,9 +17,8 @@ See [measurements](benchmarks/README.md) and [integration status](docs/STREAMING
 
 ## P0 — throughput and allocation
 
-- [ ] Establish repeatable narrow and wide XLSX baselines, including the observed roughly 6% narrow regression. Measure realistic long Details, dates, split transforms, cheap consumers and slow sinks. Record throughput, allocation per row, peak heap, GC and cancellation latency. Keep offline sink results separate from SQL Server measurements.
-- [ ] Compare per-row handoff with bounded reusable blocks and batch dequeue. Compile snapshot strategies per schema, retain mutable-value isolation and FIFO order, cap retained bytes and flush partial blocks on EOF. Check early failure and cancellation under backpressure.
-- [ ] Profile XLSX StAX event, element-name and attribute costs. Reduce redundant lookups and allocations, especially for skipped cells. Verify sparse, formula and rich-text behavior.
+- [ ] Measure compiled snapshot strategies for stable schemas against the generic checked copier. Retain mutable-value isolation.
+- [ ] Profile remaining XLSX StAX event and tag allocation, especially on wide sheets. Repeat the wide regression measurement.
 - [ ] Move remaining per-cell type decisions into compiled column converters. Benchmark DTO reflection cost separately. Reduce XLSB floating-point/decimal intermediates, create JDBC temporal values directly where safe and avoid redundant large-text substring/copy operations. Preserve precision, epoch, system-zone defaults and explicit zone overrides.
 
 ## P1 — concurrency and ownership
@@ -37,14 +36,14 @@ See [measurements](benchmarks/README.md) and [integration status](docs/STREAMING
 
 ## P1 — measured hot paths
 
-- [ ] Clear only dirty slots in sparse rows and avoid full-width missing-column scans. Test stale values across sheets and row reuse.
-- [ ] Optimize decimal and scientific notation paths including BigDecimal(char[], offset, length). Compile boolean and enum lookups. Reuse parsed dates across targets and evaluate an opt-in bounded cache for repeated dates.
+- [ ] Avoid full-width missing-column scans. Test stale values across sheets and row reuse.
+- [ ] Measure non-integral XLSB decimals and evaluate an opt-in bounded repeated-date cache. Compare enum and boolean lookup strategies.
 - [ ] Measure shared-string cache collisions and repeated UTF-8 decoding after spill. Compact the on-disk index, tune XLSX ZIP buffers and benchmark UTF-8 CSV byte scanning with fallback.
 - [ ] Coalesce redundant cancellation checks without weakening stop latency. Reduce progress clock reads and repeated malformed-row diagnostic cost. Add allocation regression checks to the benchmark suite.
 
 ## P2 — orchestration and experiments
 
-- [ ] Provide reusable column/import templates and Duration-based timeout settings.
+- [ ] Provide immutable templates for per-file reader settings.
 - [ ] Measure stage times for read, parse, transform, queue wait and write. Compare MethodHandle and LambdaMetafactory with reflection, and evaluate sharing immutable plans across files without retaining class loaders.
 - [ ] Benchmark a specialized XLSX tokenizer and UTF-8 byte parsing against existing parsers before adopting either. Evaluate selective shared-string loading and column-local dictionaries under strict memory limits.
 - [ ] Compare batch object pooling, adaptive queue sizing, throughput-based backpressure, dynamic file concurrency and a lock-free SPSC queue against the bounded ArrayBlockingQueue baseline. Require measurable gains and equivalent shutdown behavior.

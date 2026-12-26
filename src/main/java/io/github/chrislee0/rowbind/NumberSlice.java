@@ -7,6 +7,10 @@ final class NumberSlice {
     static boolean parse(RowBuffer row, int slot, byte mode, char[] chars, int start, int size,
                          boolean excel, boolean date1904) {
         if (size == 0 || mode <= RowBuffer.TEXT || (mode == RowBuffer.SERIAL && !excel)) return false;
+        if (mode == RowBuffer.DECIMAL) {
+            try { row.decimal(slot,new java.math.BigDecimal(chars,start,size)); return true; }
+            catch (NumberFormatException invalid) { return false; }
+        }
         int end = start + size;
         if (mode == RowBuffer.BOOL) {
             if (size != 1 || (chars[start] != '1' && chars[start] != '0')) return false;

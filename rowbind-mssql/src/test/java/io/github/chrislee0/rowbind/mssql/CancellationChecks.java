@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.*;
 final class CancellationChecks {
     static void run(Path file) throws Exception {
         RowBindBulkCopy base = RowBindBulkCopy.into("t").columns(BulkColumn.integer("id"));
-        for (int capacity : new int[]{0,1,64}) {
+        for (int capacity : new int[]{0,1,64,-1}) {
             CancellationToken token = new CancellationToken();
             WriterChecks.Session session = new WriterChecks.Session();
             AtomicReference<ImportReport> report = new AtomicReference<>();
@@ -21,6 +21,7 @@ final class CancellationChecks {
                     if (Thread.currentThread()!=owner) throw new AssertionError();
                 });
             if (capacity>0) copy = copy.threadFactory(Thread::new).async(capacity);
+            if (capacity<0) copy = copy.asyncBlocks(1,2,1024);
             try {
                 copy.write(session.pool,RowBind.raw(file).reusingCursor(new ProjectedColumn("id",Integer.class)),
                     (c,data) -> {

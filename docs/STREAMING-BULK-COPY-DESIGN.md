@@ -166,3 +166,5 @@ Implemented profile-free JNDI resolution, bounded fail-fast file groups and coop
 Bulk Copy now accepts shared cancellation, a caller-only check, Duration timeouts, opt-in dedicated JDBC abort and per-operation reports. The commit gate separates earlier confirmed windows from uncertain commits. Pool timeouts remain deployment settings.
 
 Fluent field rules replace positional overloads. Owned projection arrays, direct Bulk Copy aliases, computed columns and lazy map/transform shortcuts passed Java 8 offline tests across the three driver versions.
+
+Bounded blocks, sparse reset, shared native date decoding, decimal slices and cell attribute scanning are implemented. [Offline results](../benchmarks/README.md) include mixed throughput results. No server claim follows from these runs.

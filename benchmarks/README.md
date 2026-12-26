@@ -168,3 +168,39 @@ Queue coordination and snapshots cost more than they saved for this cheap consum
 javac -encoding UTF-8 -cp "$CP" -d target/bench benchmarks/AsyncImportBenchmark.java
 java -Xms32m -Xmx32m -XX:+UseSerialGC -cp "target/bench:$CP" io.github.chrislee0.rowbind.mssql.AsyncImportBenchmark
 ```
+
+## Java 8 offline comparison, 2026-12-26
+
+Zulu 8u452, Serial GC. No network, database or driver writes. Compile
+ImportWorkload.java like AsyncImportBenchmark.java. Run with -Xmx32m.
+20,000 CSV rows, two 1,024-character Path segments per Details field, one
+date per source row. Median of three runs after one warm-up. The slow sink
+parks for 1 ms every 256 outputs. Counts and order are checked.
+
+| Mode | Cheap output/s | Slow output/s | Cheap allocated B/output |
+|---|---:|---:|---:|
+| Sync | 262,332 | 125,814 | 4,388 |
+| 512 separate rows | 130,121 | 182,627 | 4,457 |
+| 8 × 64 rows | 172,594 | 186,485 | 4,444 |
+
+The small difference between asynchronous modes with the slow sink needs
+repeat trials. Keep synchronous execution as the default. The separate
+100k-row cheap AsyncImportBenchmark at 64 MiB reported 6.58M/s sync,
+2.68M/s for 1,024 individual rows and 2.29M/s for 16 × 64 blocks.
+Allocation was 72.8, 120.8 and 97.3 B/row respectively, including the producer.
+
+ExcelMatrix, 64 MiB, 12,000 rows. XLSX narrow moved from 24,473 to 26,705
+rows/s, wide from 27,680 to 25,099 vs 35fae86. Allocations stayed at
+2,783 and 6,338 B/row respectively. Separate runs varied substantially.
+These samples do not establish a general XLSX speedup.
+
+LargeRead with one million rows and a 32 MiB heap (default collector):
+
+| Format | seconds | sum of heap pool peaks, bytes | GC count | cancel at row 500 incl cleanup, ms |
+|---|---:|---:|---:|---:|
+| CSV | 0.34 | 11,474,936 | 17 | 0.049 |
+| XLSX | 2.58 | 13,232,008 | 26 | 0.211 |
+| XLSB | 0.71 | 14,300,424 | 14 | 0.480 |
+
+Pool maxima may occur at different times. The Excel fixtures also used
+about 24.9 MB of logical shared-string temporary storage each.

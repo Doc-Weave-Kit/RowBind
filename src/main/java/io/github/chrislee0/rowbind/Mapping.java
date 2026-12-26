@@ -256,9 +256,11 @@ final class Mapping<T> {
         private final int[] slots;
         final ZoneId zone;
         private final byte[] modes;
+        boolean sharedDates;
 
         void require(int slot, byte mode) {
             // Any mixed representation, custom converter or lexical consumer requires text.
+            if (mode == RowBuffer.SERIAL && modes[slot] == mode) sharedDates = true;
             modes[slot] = modes[slot] == 0 || modes[slot] == mode ? mode : RowBuffer.TEXT;
         }
 

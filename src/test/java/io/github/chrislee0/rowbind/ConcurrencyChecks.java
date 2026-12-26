@@ -48,6 +48,14 @@ public final class ConcurrencyChecks {
             try { RowBind.raw(java.nio.file.Paths.get("absent.csv")).readAll(); throw new AssertionError(); }
             catch (CancellationException expected) { check(Thread.interrupted()); }
         } finally { pool.shutdownNow(); }
+            RowBuffer sparse = new RowBuffer(300,false);
+            for (int i=1;i<=299;i+=17) {
+                sparse.set(i,"abc"); sparse.set(i,"def"); sparse.reset();
+                check(sparse.text[i]==null && sparse.tag(i)==RowBuffer.EMPTY);
+            }
+            char[] decimal = "x-1.230e+4y".toCharArray();
+            check(NumberSlice.parse(sparse,1,RowBuffer.DECIMAL,decimal,1,9,false,false));
+            check(new java.math.BigDecimal("-1.230e+4").equals(sparse.nativeValue(1,java.math.BigDecimal.class,false,null)));
         System.out.println("Concurrency checks passed");
     }
 }

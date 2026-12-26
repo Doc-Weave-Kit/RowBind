@@ -107,6 +107,15 @@ final class RowScan<T> {
         if (mode <= RowBuffer.TEXT) return false;
         boolean integral = Math.abs(value) <= 9007199254740991L && value == (long)value;
         long bits = Double.doubleToRawLongBits(value);
+        if (mode == RowBuffer.DECIMAL) {
+            if (!integral) return false;
+            if (limits.cellChars < 17 && Xlsb.numberText(value).length() > limits.cellChars)
+                throw new IOException("Cell limit exceeded");
+            buffer.decimal(plan.slot(column),java.math.BigDecimal.valueOf((long)value));
+            deferredNumbers++;
+            nonempty = true;
+            return true;
+        }
         if (mode == RowBuffer.INTEGER) {
             if (!integral) return false;
             bits = (long)value;
@@ -157,6 +166,7 @@ final class RowScan<T> {
             } else {
                 plan = mapping.compile(header);
                 buffer = new RowBuffer(plan.width(),false);
+                if (plan.sharedDates) buffer.shareDates();
             }
             return false;
         }

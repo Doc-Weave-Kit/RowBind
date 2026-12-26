@@ -20,14 +20,26 @@ import java.util.concurrent.atomic.AtomicReference;
 final class BulkInput implements Iterator<Object[]>, AutoCloseable {
     private static final Object[] WAKE = new Object[0];
     private final RowCursor<Object[]> sync;
-    private final ArrayBlockingQueue<Object[]> queue;
+    private final ArrayBlockingQueue<Object> queue;
+    private ArrayBlockingQueue<Block> free;
+    private Block draining;
+    private int nextRow;
+
+    private static final class Block {
+        final Object[][] rows;
+        int size;
+        long bytes;
+        Block(int size) { rows = new Object[size][]; reset(); }
+        void reset() { size = 0; bytes = 32L+8L*rows.length; }
+    }
     private final AtomicReference<Throwable> failure = new AtomicReference<>();
     private final Thread worker;
     private volatile boolean stopping, done;
     private Object[] pending;
 
     final long start = System.nanoTime();
-    volatile long sourceRows, transformed, errors;
+    volatile long sourceRows, errors;
+    long transformed;
     long committed, sent;
     ImportReport.Outcome outcome = ImportReport.Outcome.LOCAL;
     private final ImportOptions config;
@@ -45,6 +57,7 @@ final class BulkInput implements Iterator<Object[]>, AutoCloseable {
         sync = null;
         try {
             queue = new ArrayBlockingQueue<>(capacity);
+            if (config.blockRows > 1) free = new ArrayBlockingQueue<>(capacity);
             worker = Objects.requireNonNull(config.threads.newThread(() -> produce(source)),"producer thread");
             if (worker.getState() != Thread.State.NEW) throw new IllegalStateException("Expected a new thread");
             worker.start();
@@ -95,18 +108,58 @@ final class BulkInput implements Iterator<Object[]>, AutoCloseable {
         }
     }
 
+    private void publish(Object item) throws InterruptedException {
+        while (!stopping && !queue.offer(item,50,TimeUnit.MILLISECONDS))
+            if (config.token != null) config.token.run();
+    }
+
+    private Block acquire() {
+        Block result = free.poll();
+        return result != null ? result : new Block(config.blockRows);
+    }
+
+    private static long payload(Object[] row) {
+        long bytes = 24L + 8L*row.length;
+        for (Object value : row) {
+            if (value == null) continue;
+            bytes += 64;
+            if (value instanceof String) bytes += 2L*((String)value).length();
+            else if (value instanceof byte[]) bytes += ((byte[])value).length;
+            else if (value instanceof BigDecimal) bytes += ((BigDecimal)value).precision();
+            else if (value instanceof RowView) {
+                RowView view = (RowView)value;
+                for (int i=0;i<view.size();i++) bytes += 64L+(view.text(i)==null ? 0 : 2L*view.text(i).length());
+            }
+        }
+        return bytes;
+    }
+
     private void produce(RowBindBulkCopy.CursorFactory source) {
         RowCursor<Object[]> opened = null;
         try (RowCursor<Object[]> cursor = opened = source.open()) {
+            Block block = null;
             while (!stopping && cursor.hasNext()) {
                 if (config.token != null) config.token.run();
                 if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
                 Object[] row = snapshot(cursor.next());
                 transformed++;
-                while (!stopping && !queue.offer(row,50,TimeUnit.MILLISECONDS)) {
-                    if (config.token != null) config.token.run();
+                if (free == null) { publish(row); continue; }
+                long bytes = payload(row);
+                if (block == null) block = acquire();
+                if (block.bytes + bytes > config.blockBytes && block.size != 0) {
+                    publish(block);
+                    block = acquire();
+                }
+                if (block.bytes + bytes > config.blockBytes)
+                    throw new IllegalArgumentException("Async row exceeds block payload limit");
+                block.bytes += bytes;
+                block.rows[block.size++] = row;
+                if (block.size == block.rows.length) {
+                    publish(block);
+                    block = null;
                 }
             }
+            if (block != null && !stopping) publish(block);
         } catch (Throwable error) {
             if (error instanceof InterruptedException) Thread.currentThread().interrupt();
             if (!stopping || !(error instanceof InterruptedException) || error.getSuppressed().length != 0)
@@ -154,9 +207,9 @@ final class BulkInput implements Iterator<Object[]>, AutoCloseable {
     }
 
     void check() {
-        Throwable first = failure.get();
+        Throwable first = sync == null ? failure.get() : null;
         if (first != null) throw unchecked(first);
-        CancellationToken.checkInterrupt();
+        if (config.token == null) CancellationToken.checkInterrupt();
         if (config.token != null) config.token.run();
         if (config.check != null) config.check.run();
     }
@@ -187,12 +240,25 @@ final class BulkInput implements Iterator<Object[]>, AutoCloseable {
         check();
         if (sync != null) return sync.hasNext();
         while (pending == null) {
+            if (draining != null) {
+                pending = draining.rows[nextRow];
+                draining.rows[nextRow++] = null;
+                if (nextRow == draining.size) {
+                    draining.reset();
+                    free.offer(draining);
+                    draining = null;
+                }
+                break;
+            }
             boolean finished = done;
             try {
-                Object[] row = finished ? queue.poll() : queue.poll(50,TimeUnit.MILLISECONDS);
+                Object row = finished ? queue.poll() : queue.poll(50,TimeUnit.MILLISECONDS);
                 check();
                 if (row == WAKE || (row == null && finished)) return false;
-                pending = row;
+                if (row instanceof Block) {
+                    draining = (Block)row;
+                    nextRow = 0;
+                } else pending = (Object[])row;
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new CancellationException("Bulk consumer interrupted");
@@ -203,7 +269,7 @@ final class BulkInput implements Iterator<Object[]>, AutoCloseable {
 
     @Override public Object[] next() {
         if (sync != null) { Object[] row = sync.next(); transformed++; return row; }
-        if (!hasNext()) throw new NoSuchElementException();
+        if (pending == null && !hasNext()) throw new NoSuchElementException();
         Object[] row = pending;
         pending = null;
         return row;
