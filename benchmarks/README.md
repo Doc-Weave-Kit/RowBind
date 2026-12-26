@@ -125,3 +125,29 @@ Compile [StoreMatrix.java](StoreMatrix.java) against the classes from `sh verify
 | Ignore repeated name | 567323 → 520463 | 439 → 194 | 173 → 40 | 3 → 1 |
 
 Skipping still validates new SST entries and spools them. It avoids repeated decoding via indexed character lengths. Fewer allocations did not guarantee a throughput gain for the skipped-column test. The old access-ordered map used boxed IDs and iterator eviction. After spill a direct-mapped cache keeps at most 65,536 slots under the configured estimate, bypasses oversized entries, replaces collisions and evicts cyclically under pressure. Aliasing workloads can miss more often. DISK keeps zero decoded entries. A spool reads pending writes in memory and caches one 8 KiB read page per file. Short encodings reuse bounded scratch buffers.
+
+## Excel typed binding
+
+[ExcelMatrix.java](ExcelMatrix.java) reads 12,000 rows with 82 columns. A projection takes ten date, numeric or text fields, one narrow ID or 80 mixed columns. Generation is excluded. Baseline f85efdf and the new reader ran on the same Zulu 8u452 environment, 64 MiB fixed heap with Serial GC. Reported throughput and thread allocation are medians of three trials after two warmups. GC counts span the three measured trials. These are local measurements with variable CPU availability.
+
+| Format and projection | Rows/s before → after | B/row before → after | GC before → after |
+| --- | ---: | ---: | ---: |
+| XLSB date | 125469 → 203730 | 2378 → 580 | 4 → 2 |
+| XLSB numeric | 166111 → 215165 | 588 → 338 | 1 → 1 |
+| XLSB text | 145033 → 225934 | 1084 → 834 | 2 → 2 |
+| XLSB narrow | 131291 → 277200 | 366 → 116 | 0 → 0 |
+| XLSB wide | 103979 → 166234 | 3921 → 3671 | 7 → 7 |
+| XLSX date | 21404 → 29055 | 5045 → 3248 | 11 → 6 |
+| XLSX numeric | 21189 → 24280 | 3749 → 3005 | 7 → 6 |
+| XLSX text | 22688 → 24051 | 3751 → 3501 | 8 → 7 |
+| XLSX narrow | 24647 → 23118 | 3083 → 2783 | 6 → 5 |
+| XLSX wide | 13094 → 21020 | 8563 → 6338 | 17 → 13 |
+
+Narrow XLSX lost about 6% throughput in this run despite lower allocation. The StoreMatrix rich-text case uses 300 rows each containing 64 runs of 512 characters. Direct append and bounded scratch reuse reduced allocation from 269,741 to 68,389 B/row and GC from 14 to 3, with 4,367 → 7,129 rows/s. Reproduce both suites from the root on JDK 8.
+
+```sh
+sh verify.sh
+javac -encoding UTF-8 -cp target/verify/classes -d target/verify/classes benchmarks/ExcelMatrix.java benchmarks/StoreMatrix.java
+java -Xms64m -Xmx64m -XX:+UseSerialGC -cp target/verify/classes io.github.chrislee0.rowbind.ExcelMatrix
+java -Xms64m -Xmx64m -XX:+UseSerialGC -cp target/verify/classes io.github.chrislee0.rowbind.StoreMatrix
+```

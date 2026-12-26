@@ -103,10 +103,19 @@ final class Biff implements Closeable {
 
     String wide(int chars) throws IOException {
         require(stringBytes(chars));
-        if (text.length < chars) text = new char[Math.max(chars, Math.min(65535, text.length * 2))];
-        // The length counts UTF-16 code units. raw() also handles split code units at buffer ends.
-        for (int i = 0; i < chars; i++) text[i] = (char) (raw() | raw() << 8);
-        return new String(text, 0, chars);
+        // Never retain a rare large field for the rest of a workbook.
+        if (text.length < chars && chars <= 8192) text = new char[Math.max(chars,Math.min(8192,text.length*2))];
+        char[] target = chars <= text.length ? text : new char[chars];
+        int i = 0;
+        while (i < chars) {
+            int stop = i + Math.min(chars-i,(end-pos)/2);
+            if (stop == i) target[i++] = (char)(raw() | raw() << 8);
+            else while (i < stop) {
+                target[i++] = (char)((buffer[pos] & 255) | buffer[pos+1] << 8);
+                pos += 2;
+            }
+        }
+        return new String(target,0,chars);
     }
 
     String rich() throws IOException {

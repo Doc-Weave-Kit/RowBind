@@ -133,7 +133,7 @@ final class Xml implements Closeable {
                     if (first == null) first = reader.getText();
                     else {
                         if (joined == null) joined = new StringBuilder(first);
-                        joined.append(reader.getText());
+                        joined.append(reader.getTextCharacters(),reader.getTextStart(),reader.getTextLength());
                     }
                     break;
                 case XMLStreamConstants.END_ELEMENT:
@@ -171,6 +171,43 @@ final class Xml implements Closeable {
         return content;
     }
 
+    private StringBuilder runs;
+
+    // Append successive runs directly. Decode escapes per run, never across a run boundary.
+    private void appendRun(StringBuilder out) throws XMLStreamException {
+        int start = out.length();
+        boolean escaped = false;
+        while (true) {
+            switch (reader.next()) {
+                case XMLStreamConstants.CHARACTERS:
+                case XMLStreamConstants.CDATA:
+                case XMLStreamConstants.SPACE:
+                case XMLStreamConstants.ENTITY_REFERENCE:
+                    int n = reader.getTextLength();
+                    if (n > limit-(out.length()-start)) throw new XMLStreamException("Cell limit exceeded");
+                    char[] chars = reader.getTextCharacters();
+                    int offset = reader.getTextStart();
+                    out.append(chars,offset,n);
+                    if (!escaped) for (int i=offset;i<offset+n;i++) {
+                        if (chars[i]=='_') { escaped=true; break; }
+                    }
+                    break;
+                case XMLStreamConstants.END_ELEMENT:
+                    if (escaped) {
+                        String decoded = unescape(out.substring(start));
+                        out.setLength(start);
+                        out.append(decoded);
+                    }
+                    if (out.length() > limit) throw new XMLStreamException("Cell limit exceeded");
+                    return;
+                case XMLStreamConstants.COMMENT:
+                case XMLStreamConstants.PROCESSING_INSTRUCTION:
+                    break;
+                default: throw new XMLStreamException("Expected text content",reader.getLocation());
+            }
+        }
+    }
+
     /** Join rich text runs, excluding phonetic annotations. */
     String richText(String parent) throws XMLStreamException {
         String first = null;
@@ -180,16 +217,20 @@ final class Xml implements Closeable {
             if ("rPh".equals(tag)) {
                 while (child("rPh") != null) { /* ignore phonetic annotations */ }
             } else if ("t".equals(tag)) {
-                String run = unescape(text());
-                if (first == null) first = run;
+                if (first == null) first = unescape(text());
                 else {
-                    if (joined == null) joined = new StringBuilder(first);
-                    if (run.length() > limit - joined.length()) throw new XMLStreamException("Cell limit exceeded");
-                    joined.append(run);
+                    if (joined == null) {
+                        joined = runs == null ? new StringBuilder(Math.max(64,first.length()*2)) : runs;
+                        joined.setLength(0);
+                        joined.append(first);
+                    }
+                    appendRun(joined);
                 }
             }
         }
-        return joined == null ? (first == null ? "" : first) : joined.toString();
+        if (joined == null) return first == null ? "" : first;
+        runs = joined.capacity() <= 65536 ? joined : null;
+        return joined.toString();
     }
 
     // One pass only: _x005F_x0041_ encodes the literal text _x0041_.
