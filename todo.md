@@ -50,6 +50,23 @@ RowBindBulkCopy.into("dbo.ImportTemp")
 )
 ```
 
+## P1 — Additional SQL Server BulkColumn types
+
+- [ ] Add `varcharMax(String name)` and `varcharMax(String name, Charset charset)` for VARCHAR(MAX), using the same writer-level charset inheritance and explicit override rules as VARCHAR(n). Verify the Microsoft JDBC bulk-copy MAX/LOB metadata and length representation. In STRICT mode, validate encoding and byte length incrementally with bounded reusable buffers; never allocate a buffer proportional to the declared MAX capacity. Preserve existing VARCHAR(n) behavior.
+- [ ] Add `tinyint(String name)` and `smallint(String name)`. SQL Server TINYINT is unsigned (0–255), while SMALLINT is signed (-32768–32767). Use a Java representation that can hold the full TINYINT range (e.g. Short, not Byte), with JDBC-compatible metadata and documented Object[] types. Validate range before narrowing in direct projections and in STRICT custom-array validation; do not silently wrap or truncate.
+- [ ] Retain the existing `varbinary(String name, int bytes)` for VARBINARY(n), and add `varbinaryMax(String name)` for VARBINARY(MAX). Reuse byte[] and Base64 decoding for direct input, verify MAX/LOB metadata, and avoid allocating buffers based on the declared maximum. Document that a single large value still occupies memory and that this does not promise intra-cell LOB streaming.
+- [ ] Cover direct file projections, custom Object[] inputs, nulls, boundary lengths/ranges, non-ASCII VARCHAR(MAX), unencodable characters, Base64 errors, and sync/async imports. Preserve validation modes, immutable schemas and Java 8 compatibility. Add English/Chinese API documentation and flag actual SQL Server/JDBC LOB interoperability as requiring live validation.
+
+```java
+.columns(
+    varcharMax("details"),
+    tinyint("severity"),
+    smallint("score"),
+    varbinary("hash", 32),
+    varbinaryMax("payload")
+)
+```
+
 See [measurements and experiment decisions](benchmarks/README.md),
 [container deployment](docs/CONTAINERS.md) and
 [integration status](docs/STREAMING-BULK-COPY-DESIGN.md).
