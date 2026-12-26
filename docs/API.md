@@ -45,6 +45,12 @@ class Import {
 - `RowBind.raw(file).reusingCursor(new ProjectedColumn("ID", Long.class))` returns a `RowCursor<Object[]>` with a single array per cursor. Even the next `hasNext` may overwrite it. Call `clone()` before retaining, queuing or buffering it. DTOs, raw snapshots and callback lists keep their existing ownership.
 - Default `BASIC` checks non-null arrays and width. `NONE` skips structure and value checks. `STRICT` adds type, encoding, size and precision checks. File parsing, formula checks, schema declaration checks and conversion stay active. Maps share source checks. Each arbitrary transform checks cancellation before emitting an output.
 
+### SQL Server column declarations
+
+Use `.columns(varchar("owner", 100), varcharMax("details")).varcharCharset(charset)` to set the writer default for STRICT checks. The default is UTF-8. An explicit charset on either column wins. A new writer keeps all existing rules. CSV decoding is independent.
+
+Use `Short` for `tinyint` (0–255) and `smallint`, `Boolean` for `bit`, `byte[]` for `varbinaryMax` and `Timestamp` for `datetime`. Legacy datetime rounds to 1/300 second on write. Keep `datetime2(name, scale)` for fixed fractional precision. See [declarations, validation and MAX memory use](IMPORT-GUIDE.md#varchar-encoding-and-sql-server-types).
+
 ### Cursor lifetime
 
 The former boolean next()/get() pair is retired. cursor() returns a RowCursor implementing Iterator and AutoCloseable. Opening can throw IOException. Iteration and close wrap I/O errors in UncheckedIOException with the cause. Callback APIs retain checked IOException. Repeated hasNext() prefetches at most one row and can expire the previous RowView. Call snapshot() before lookahead if needed. After EOF hasNext() stays false and next() throws NoSuchElementException. Iterating after early close or failure raises IllegalStateException. Configuration changes during a scan fail fast.

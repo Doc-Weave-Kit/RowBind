@@ -88,6 +88,8 @@ long written = RowBindBulkCopy.into("dbo.ImportTemp")
 
 默认 `BulkValidation.BASIC` 只检查输出数组非空和长度。若沿用以前的逐列校验，在 `write` 前添加 `.validation(BulkValidation.STRICT)`。`NONE` 仅适用于可信数组。文件解码和表头检查始终执行。需要业务计算时可使用 `cursor().map(...)` 或 `cursor().transform(...)`。
 
+使用 `BulkColumn.varchar("owner", 100)` 和 `BulkColumn.varcharMax("details")` 时可省略字符集。在 `.columns(...)` 后调用一次 `.varcharCharset(charset)`，即可统一设置当前写入器的 VARCHAR 严格校验编码。默认 UTF-8，列级显式设置优先。详见 [SQL Server 字段类型](docs/IMPORT-GUIDE.zh-CN.md#varchar-字符集与-sql-server-字段类型)，包含 tinyint、smallint、bit、datetime 和 varbinaryMax。
+
 传入独立 DataSource 默认整文件一次提交。传入 Connection 时由调用方控制事务。完整代码和拆行见[普通批量保存与 Bulk Copy 导入指南](docs/IMPORT-GUIDE.zh-CN.md)。
 
 [拆行示例](src/test/java/io/github/chrislee0/rowbind/RecordSplitIterator.java)逐行计算公共字段，再按 ID 输出独立数组。一个源文件只创建一个拆行迭代器。

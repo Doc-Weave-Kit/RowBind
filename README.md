@@ -88,6 +88,8 @@ long written = RowBindBulkCopy.into("dbo.ImportTemp")
 
 Default `BulkValidation.BASIC` checks output array presence and width. Add `.validation(BulkValidation.STRICT)` before `write` for the previous per-value checks. Use `NONE` only for trusted arrays. Header matching and file decoding always run. For business logic use `cursor().map(...)` or `cursor().transform(...)`.
 
+Use `BulkColumn.varchar("owner", 100)` and `BulkColumn.varcharMax("details")` without repeating a charset. Set `.varcharCharset(charset)` after `.columns(...)` for all inherited VARCHAR checks in STRICT. Explicit column settings override the writer default (UTF-8). See [SQL Server types](docs/IMPORT-GUIDE.md#varchar-encoding-and-sql-server-types) for tinyint, smallint, bit, datetime and varbinaryMax.
+
 A dedicated DataSource uses one commit per file by default. With a Connection, the caller controls the transaction. See the [Batch saving and Bulk Copy guide](docs/IMPORT-GUIDE.md).
 
 The [split example](src/test/java/io/github/chrislee0/rowbind/RecordSplitIterator.java) calculates common fields once per source row and emits a fresh array per ID. It creates one splitter for the file.

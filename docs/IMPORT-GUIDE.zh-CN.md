@@ -129,8 +129,8 @@ public final class DirectImport {
 ```
 
 - `from` 指定必需的源表头。省略时通过目标列名匹配。默认忽略大小写，缺列或重名冲突直接报错。列声明和选项均不可变，请保留链式调用的返回值。
-- 表头解析一次，数据行只转换命中的列。每个游标复用一个输出数组，无需创建 DTO、反射赋值或累积列表。空单元格写入 null。字符串默认保留空白，`varbinary` 按标准 Base64 解码。
-- `date` 和 `datetime2` 自动输出 JDBC Date 和 Timestamp。常用 ISO 日期及带秒、可选小数秒的时间戳走快速转换，仍检查日期、时间范围。Excel 序列号使用工作簿日期系统。驱动可接受的精度还取决于目标列。
+- 表头解析一次，数据行只转换命中的列。每个游标复用一个输出数组，无需创建 DTO、反射赋值或累积列表。空单元格写入 null。字符串默认保留空白，`varbinary` 和 `varbinaryMax` 按标准 Base64 解码。
+- `date` 输出 JDBC Date，`datetime` 和 `datetime2` 输出 Timestamp。常用 ISO 日期及带秒、可选小数秒的时间戳走快速转换，仍检查日期、时间范围。Excel 序列号使用工作簿日期系统。驱动可接受的精度还取决于目标列。
 - 三种级别都检查列声明，直接导入始终解析必需的表头并执行类型转换。`NONE` 也无法把非法数字变成有效的 bigint。默认转换失败即终止。业务侧若主动配置跳过错误行，发布前应核对 `reader.report()`。
 
 | 输出校验 | 在 `next()` 处理的内容 |
@@ -140,6 +140,46 @@ public final class DirectImport {
 | `STRICT` | 额外检查非空值的 Java 类型、字符串或二进制长度、编码、数值及时间精度。 |
 
 **迁移提醒**　旧版本逐列检查的行为需显式选择 `.validation(BulkValidation.STRICT)`。低层接口可使用 `new IteratorBulkData(rows, columns, BulkValidation.STRICT)`。即使严格校验也不会查询数据库的实际约束。较宽松的级别下，驱动或数据库可能转换或舍入某些值，不保证抛出异常。
+
+#### VARCHAR 字符集与 SQL Server 字段类型
+
+沿用上面 `DirectImport` 的 import。此例假设目标表的 `legacyCode` 使用 GBK，其余 VARCHAR 列使用 UTF-8。请按实际列排序规则对应的代码页配置。
+
+```java
+RowBindBulkCopy copy = RowBindBulkCopy.into("dbo.ImportTemp")
+    .columns(
+        varchar("owner", 100).from("Owner"),
+        varcharMax("details"),
+        varchar("legacyCode", 50, java.nio.charset.Charset.forName("GBK")),
+        tinyint("severity"), smallint("score"), bit("active"),
+        datetime("created"), datetime2("updated", 3),
+        varbinary("hash", 32), varbinaryMax("payload"))
+    .varcharCharset(java.nio.charset.StandardCharsets.UTF_8)
+    .validation(BulkValidation.STRICT);
+
+long written = copy.write(pool, file);
+```
+
+**字符集优先级**为列级显式设置 → 当前写入器的 `varcharCharset` → UTF-8。`varchar(name, bytes)` 和 `varcharMax(name)` 都会继承默认值，也都可在最后传入非空的 `Charset` 单独覆盖。可以复用返回的写入器导入多个文件，修改默认值会返回新配置，原配置保持不变。
+
+只有 `STRICT` 会检查字符能否编码并统计字节数。例如，“中”在 UTF-8 下占 3 字节，在 GBK 下占 2 字节。这个设置不会改变 CSV 解码方式（`RowBind.raw(file).charset(...)`）、NVARCHAR、JDBC 传输编码或 SQL Server 排序规则。上线前请用实际驱动和数据库验证中文往返。
+
+| 工厂方法 | 自定义 `Object[]` 中的值 | 规则 |
+| --- | --- | --- |
+| `tinyint(name)` | `Short`，如 `(short) 255` | 0 至 255。Java 的 byte 无法表示 128 至 255。 |
+| `smallint(name)` | `Short` | −32768 至 32767 |
+| `bit(name)` | `Boolean` | 直接读取支持 1、0、true、false，忽略大小写。 |
+| `varchar(name, bytes)`、`varcharMax(name)` | `String` | 1 至 8000 字节或 MAX |
+| `varbinary(name, bytes)`、`varbinaryMax(name)` | `byte[]` | 1 至 8000 字节或 MAX。直接读取时按标准 Base64 解码。 |
+| `datetime(name)`、`datetime2(name, scale)` | `java.sql.Timestamp` | 直接读取均支持 Excel 序列号和 `.format(...)`。STRICT 仅对 datetime2 检查小数秒是否符合指定精度（0 至 7）。 |
+
+SQL NULL 传 null。直接读取整数时，所有级别都会拒绝溢出和非整数值。默认值和计算列也请使用表中类型。自定义数组仅在 `STRICT` 下逐值校验，请在强制转换前检查范围，防止转换时已经丢失信息。
+
+旧版 `datetime` 从 1753-01-01 开始，最后可存储的时间为 9999-12-31 23:59:59.997。STRICT 会拒绝舍入后跨入 10000 年的值。RowBind 原样传递时间戳，驱动或服务器按 1/300 秒舍入。请用生产环境对应的驱动版本和时间传输模式验证小数秒精度。
+
+MAX 声明上限为 2,147,483,647 字节。编码校验使用有界缓冲区，每个字符串或字节数组仍需完整驻留内存。规划内存时要考虑 Base64 解码、异步快照和文件读取限制。上线前请在真实数据库验证大字段写入和回读。
+
+低层接口支持 `new IteratorBulkData(rows, columns, BulkValidation.STRICT, charset)` 和 `new IteratorBulkData(rows, columns, limit, BulkValidation.STRICT, charset)`，字符集优先级相同。
 
 ### 2.2 一对一业务映射
 

@@ -26,7 +26,7 @@ For custom calculations use `copy.write(pool, reader, mapper)` or pass `reader.c
 
 ### Validation levels
 
-Default `BulkValidation.BASIC` checks only array presence and width. `copy.validation(BulkValidation.NONE)` skips all output checks. Opt into `copy.validation(BulkValidation.STRICT)` for previous per-value validation. Low-level constructors accept the level last, with or without an output limit. Declaration checks, input decoding and conversion errors are independent of these levels. Configure STRICT when silent coercion would be costly. Always verify the destination.
+Default `BulkValidation.BASIC` checks only array presence and width. `copy.validation(BulkValidation.NONE)` skips all output checks. Opt into `copy.validation(BulkValidation.STRICT)` for previous per-value validation. Low-level constructors accept a validation level after the optional output limit and an optional VARCHAR charset after the level. Declaration checks, input decoding and conversion errors are independent of these levels. Configure STRICT when silent coercion would be costly. Always verify the destination.
 
 The configuration shares immutable column definitions, projected decoders and ordinals. Only STRICT allocates reusable varchar encoding buffers per window. `next()` applies the selected checks once per output. `getRowData()` returns the cached array. See [allocation measurements](../benchmarks/README.md).
 
@@ -80,14 +80,20 @@ Each call to next advances once. Repeated getRowData returns the same array unti
 
 | Factory | Java value | STRICT value checks and declared limits |
 | --- | --- | --- |
+| tinyint, smallint | Short | 0–255 and −32768–32767 respectively. Direct conversion always checks the range. |
 | integer, bigint, bit | Integer, Long, Boolean | Exact wrapper type |
 | decimal | BigDecimal | Precision 1–38 and scale 0–precision. Excess fractional scale fails even for trailing zeros |
+| datetime | java.sql.Timestamp | From 1753-01-01 through the last representable tick in year 9999. Reject rounding overflow. |
 | date, datetime2 | java.sql.Date, java.sql.Timestamp | datetime2 scale 0–7. Reject sub-scale nanos. Allow room for Timestamp's fractional text |
 | nvarchar, nvarcharMax | String | UTF-16 code units, 1–4000 or MAX. A supplementary character takes two units |
-| varchar | String | 1–8000 encoded bytes, explicit target code page, reject unencodable text |
-| varbinary | byte[] | 1–8000 bytes |
+| varchar, varcharMax | String | 1–8000 bytes or MAX. Reject unencodable text. |
+| varbinary, varbinaryMax | byte[] | 1–8000 bytes or MAX. Direct files use standard Base64. |
 
-Local checks reflect source metadata. Destination collation, code page, temporal conversion, nullability, truncation and server limits require a real database test. Use Unicode types when unsure. MAX values are strings in memory. Do not serialize a live adapter even though the driver interface extends Serializable.
+`varchar("owner", 100)` and `varcharMax("details")` inherit `.varcharCharset(charset)` from the writer, defaulting to UTF-8. Pass an explicit charset last to override either declaration. This controls STRICT byte validation only. See [the import guide](../docs/IMPORT-GUIDE.md#varchar-encoding-and-sql-server-types).
+
+For Microsoft JDBC 13.6.2, MAX uses JDBC VARCHAR or VARBINARY with precision Integer.MAX_VALUE. SQLServerBulkCopy uses precision above 8000 for its large-value path. Both datetime factories report TIMESTAMP. Legacy datetime reserves 29 characters for Timestamp text and uses scale 3. The driver consults the destination type in binary mode. Test both temporal modes with your actual server.
+
+Local checks reflect source metadata. Destination collation, code page, temporal conversion, nullability, truncation and server limits require a real database test. Use Unicode types when unsure. Each MAX value occupies memory as a String or byte array. Encoding buffers are bounded. Do not serialize a live adapter even though the driver interface extends Serializable.
 
 ## Operations
 
@@ -101,6 +107,6 @@ The Microsoft constructor accepts specific driver connection implementations. Te
 
 Run `mvn clean install` at the repository root and `mvn -f rowbind-mssql/pom.xml clean test`. The test runner checks offline connection ownership, simulated commits and rollbacks, metadata, validation, exception propagation and output windows that split a single source row across calls. Without `ROWBIND_SQLSERVER_TEST_URL` it prints an explicit integration skip.
 
-Set that environment variable to a complete JDBC URL via a private test environment only. Never commit credentials. Rerun the adapter tests on a disposable SQL Server with local temp table and clustered columnstore support and access to session waits and tempdb rowgroup metadata. The optional test creates session-local tables, verifies reordered columns, nulls, Unicode, datetime2, long text, rollback and source cancellation. It runs 1/2/4 workers with separate tables at 11,000, 102,400 and 262,144 rows each. It checks row totals, logs actual rowgroup states and reports per-worker wall time including commit, source time and session wait deltas. Source timing includes iteration and conversion. The remainder includes validation, driver, network and SQL work. These are independent tempdb loads and do not model concurrent writes to a shared staging table or a Liberty pool.
+Set that environment variable to a complete JDBC URL via a private test environment only. Never commit credentials. Rerun the adapter tests on a disposable SQL Server with local temp table and clustered columnstore support and access to session waits and tempdb rowgroup metadata. The optional test creates session-local tables, verifies reordered columns, nulls, Unicode, datetime2, legacy datetime rounding, small integer and bit values, MAX text and binary, rollback and source cancellation. It runs 1/2/4 workers with separate tables at 11,000, 102,400 and 262,144 rows each. It checks row totals, logs actual rowgroup states and reports per-worker wall time including commit, source time and session wait deltas. Source timing includes iteration and conversion. The remainder includes validation, driver, network and SQL work. These are independent tempdb loads and do not model concurrent writes to a shared staging table or a Liberty pool.
 
 See [projection and transform examples](../docs/IMPORT-GUIDE.md) and [container shutdown](../docs/CONTAINERS.md).

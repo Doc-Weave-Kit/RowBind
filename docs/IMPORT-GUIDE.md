@@ -129,8 +129,8 @@ public final class DirectImport {
 ```
 
 - `from` specifies a required input header. Omit it to use the destination name. Matching ignores case by default. Missing or ambiguous headers fail. Keep the return values of immutable column and writer settings.
-- The reader resolves the header once and decodes projected values. It reuses one array per cursor without constructing DTOs, assigning fields reflectively or accumulating lists. Empty cells yield null. Text retains whitespace by default. Direct `varbinary` input uses standard Base64.
-- `date` and `datetime2` yield JDBC Date and Timestamp. Common ISO dates and timestamps with seconds and optional fractions take a faster conversion path with calendar and time checks. Excel serials use the workbook epoch. Verify actual precision against the target column.
+- The reader resolves the header once and decodes projected values. It reuses one array per cursor without constructing DTOs, assigning fields reflectively or accumulating lists. Empty cells yield null. Text retains whitespace by default. Direct `varbinary` and `varbinaryMax` input uses standard Base64.
+- `date` yields JDBC Date. Both `datetime` and `datetime2` yield Timestamp. Common ISO dates and timestamps with seconds and optional fractions take a faster conversion path with calendar and time checks. Excel serials use the workbook epoch. Verify actual precision against the target column.
 - All levels validate declarations. Direct imports always resolve required headers and decode types. An invalid bigint still fails with `NONE`. Conversion errors abort by default. If explicitly skipping errors, reconcile `reader.report()` before publishing.
 
 | Output validation | Work in `next()` |
@@ -140,6 +140,46 @@ public final class DirectImport {
 | `STRICT` | Also check non-null Java types, text and binary lengths, encoding, decimal precision and temporal scale. |
 
 **Migration**. Select `.validation(BulkValidation.STRICT)` to keep the earlier per-value checks. The low-level equivalent is `new IteratorBulkData(rows, columns, BulkValidation.STRICT)`. Even strict mode cannot verify actual server constraints. In looser modes, some values may be coerced or rounded without an exception.
+
+#### VARCHAR encoding and SQL Server types
+
+Use the imports from `DirectImport` above. This example assumes UTF-8 target columns except for a GBK legacy code. Match the settings to the actual column collations.
+
+```java
+RowBindBulkCopy copy = RowBindBulkCopy.into("dbo.ImportTemp")
+    .columns(
+        varchar("owner", 100).from("Owner"),
+        varcharMax("details"),
+        varchar("legacyCode", 50, java.nio.charset.Charset.forName("GBK")),
+        tinyint("severity"), smallint("score"), bit("active"),
+        datetime("created"), datetime2("updated", 3),
+        varbinary("hash", 32), varbinaryMax("payload"))
+    .varcharCharset(java.nio.charset.StandardCharsets.UTF_8)
+    .validation(BulkValidation.STRICT);
+
+long written = copy.write(pool, file);
+```
+
+**Encoding precedence** is explicit column charset, then the immutable writer's `varcharCharset`, then UTF-8. Both `varchar(name, bytes)` and `varcharMax(name)` inherit. Both also accept a final non-null `Charset`. Reuse the returned writer for multiple files. Changing its default leaves earlier writers unchanged.
+
+Only `STRICT` checks encodability and counts bytes. For example, `中` occupies three bytes in UTF-8 and two in GBK. The setting leaves CSV decoding (`RowBind.raw(file).charset(...)`), NVARCHAR, JDBC transport and SQL Server collation unchanged. Test non-ASCII values against the actual driver and server.
+
+| Factory | Value in a custom `Object[]` | Rules |
+| --- | --- | --- |
+| `tinyint(name)` | `Short`, e.g. `(short) 255` | 0 through 255. A Java byte cannot represent the upper half. |
+| `smallint(name)` | `Short` | −32768 through 32767 |
+| `bit(name)` | `Boolean` | Direct input accepts 1, 0, true or false, ignoring case. |
+| `varchar(name, bytes)`, `varcharMax(name)` | `String` | 1–8000 bytes or MAX |
+| `varbinary(name, bytes)`, `varbinaryMax(name)` | `byte[]` | 1–8000 bytes or MAX. Direct input uses standard Base64. |
+| `datetime(name)`, `datetime2(name, scale)` | `java.sql.Timestamp` | Both accept Excel serials and `.format(...)` on direct input. Only datetime2 requires alignment to the declared scale (0–7) in STRICT. |
+
+Use null for SQL NULL. Direct integer decoding rejects fractions and overflow at every level. Supply the same Java types in defaults and computed columns. Custom arrays receive value checks only under `STRICT`. Check ranges before any cast in your mapper because an earlier narrowing conversion can discard information.
+
+Legacy `datetime` accepts dates from 1753-01-01. Its last stored time is 9999-12-31 23:59:59.997. STRICT rejects values that would round into year 10000. RowBind passes the original timestamp through. The driver or server rounds to 1/300-second ticks. Check fractional inputs with the deployed driver's temporal text or binary mode.
+
+MAX declares up to 2,147,483,647 bytes. Validation uses bounded encoding buffers. Each string or byte array still resides in memory. Allow room for decoded Base64, asynchronous snapshots and file reader limits. Check actual LOB round trips before deployment.
+
+For low-level use, pass `new IteratorBulkData(rows, columns, BulkValidation.STRICT, charset)` or `new IteratorBulkData(rows, columns, limit, BulkValidation.STRICT, charset)`. The same precedence applies.
 
 ### 2.2 One-to-one business mapping
 

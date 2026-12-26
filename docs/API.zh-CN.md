@@ -45,6 +45,12 @@ class Import {
 - `RowBind.raw(file).reusingCursor(new ProjectedColumn("ID", Long.class))` 返回 `RowCursor<Object[]>`。每个游标只分配一个输出数组，下一次 `hasNext` 就可能覆盖它。需要保存、排队或缓存时先 `clone()`。普通 DTO、原始行快照和回调批次的所有权保持不变。
 - 输出校验默认 `BASIC`，只检查数组非空和列数。`NONE` 跳过结构和值检查，`STRICT` 增加类型、编码、长度和精度校验。文件解析、公式检查、声明合法性及源字段转换不受影响。`map` 沿用源行的取消检查，任意 `transform` 每次输出前另检查一次。
 
+### SQL Server 列声明
+
+使用 `.columns(varchar("owner", 100), varcharMax("details")).varcharCharset(charset)` 设置当前写入器的 STRICT 校验编码。默认 UTF-8，两种列的显式字符集均优先。返回的新写入器会保留已有规则。CSV 解码独立配置。
+
+`tinyint`（0 至 255）及 `smallint` 使用 `Short`，`bit` 使用 `Boolean`，`varbinaryMax` 使用 `byte[]`，`datetime` 使用 `Timestamp`。旧版 datetime 写入时按 1/300 秒舍入，固定小数秒精度使用 `datetime2(name, scale)`。详见[列声明、校验及 MAX 内存占用](IMPORT-GUIDE.zh-CN.md#varchar-字符集与-sql-server-字段类型)。
+
 ### 游标生命周期
 
 旧版的布尔 next() 和 get() 已移除。cursor() 返回实现 Iterator 和 AutoCloseable 的 RowCursor。打开时可能抛出 IOException，迭代和关闭时用 UncheckedIOException 保留原始原因。回调入口仍抛出受检 IOException。重复 hasNext() 最多预读一行，可能立即使上一个 RowView 失效。需要保留时先 snapshot()。到达末尾后 hasNext() 返回 false，next() 抛出 NoSuchElementException。提前关闭或出错后再迭代会抛出 IllegalStateException。读取过程中禁止修改配置。
