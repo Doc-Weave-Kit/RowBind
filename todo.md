@@ -1,9 +1,5 @@
 # Remaining work
 
-## P0 — Integration verification
-
-- [ ] Run the [opt-in SQL Server suite](rowbind-mssql/README.md#verification) and verify Liberty pool and transaction behavior. Record actual waits, cancellation, throughput and CCI states. No test server configured.
-
 ## P1 — Date type compatibility
 
 - [ ] Support `java.util.Date` as a mapped DTO field and typed projection for CSV, XLSX and XLSB. Reuse existing date parsing, custom formats, converters and Excel epoch handling. Define configurable time-zone semantics for timezone-less input, document the default and daylight-saving behavior, preserve millisecond precision, and avoid sharing mutable Date instances. Add regression tests and update API documentation.
@@ -19,7 +15,7 @@
   - [ ] Validate incrementally: retain Java 8 and zero core dependencies; test DTO, raw RowView and direct Bulk Copy projection, mixed types, multiple target mappings, formulas, converters and boundary values. Benchmark date-heavy, numeric-heavy, text-heavy, narrow and wide workbooks before/after, including allocation, GC and throughput. No performance claims without measurements.
 - [ ] Excel unmapped strings: avoid unnecessary shared-string retrieval, decoding and allocation where possible while preserving index validation, formula checks, nonempty-row semantics and resource limits.
 - [ ] Excel large text: profile and reduce buffer expansion, redundant copying and rich-text concatenation; bound retained scratch capacity after unusually large fields.
-- [ ] Bounded asynchronous pipeline: benchmark a two-thread producer/consumer design (one additional producer thread, calling thread consumes), with reading and Map/Transform on the producer and Bulk Copy or other consumption on the caller. Start with ArrayBlockingQueue, configurable capacity, backpressure, safe ownership of reused arrays, exception propagation, cancellation, deterministic cleanup and transaction safety. Benchmark with a real database before adding a public concurrency API; keep synchronous consumption by default.
+- [ ] Thread-safe bounded asynchronous pipeline (opt-in; synchronous by default): one additional producer thread owns the upstream reader and Map/Transform; the calling thread owns consumption and JDBC resources. Start with ArrayBlockingQueue, configurable capacity and backpressure. Guarantee safe publication and ownership of queued rows; snapshot reused arrays, mutable values and borrowed views as required, or explicitly reject unsupported ownership patterns. The pipeline coordination must be thread-safe (single producer/single consumer; not concurrent arbitrary cursor calls). Any failure on either side must fail the entire operation, publish the first cause atomically, request peer cancellation, wake blocked queue operations, prevent successful completion/commit, and preserve secondary failures as suppressed. Handle normal EOF, early close, interruption, cancellation, startup failures and deterministic owner-thread cleanup; do not rely on an end marker that can block on a full queue. Use cooperative interruption and bounded waits, document limitations for uninterruptible callbacks/I/O/JDBC and never claim termination or rollback before confirmation. Preserve caller-owned transaction semantics; roll back library-owned active transactions on failure, and document partial commits. Test both failure directions, full/empty queues, races, ordering, ownership, cancellation, cleanup and thread leaks using deterministic offline tests and simulated consumers; benchmark bounded throughput, allocation and GC without requiring a real SQL Server or Liberty environment. Clearly distinguish offline verification from unverified integration behavior.
 
 ## P2 — Performance
 
@@ -29,5 +25,4 @@
 
 ## Other remaining work
 
-- [ ] Remote cleanup remains separate. Keep the excluded streaming component branch. Recheck ancestry, incoming work and open PRs before any future deletions. The current GitHub connector cannot delete refs.
 - [ ] Extend the hostile-input and high-cardinality matrix, including repeated-string workloads and actual filesystem allocation if needed.
