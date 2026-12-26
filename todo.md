@@ -8,8 +8,7 @@ See [measurements](benchmarks/README.md) and [integration status](docs/STREAMING
 ## P0 — shutdown and failure handling first
 
 - [ ] Add a shared CancellationToken and default non-clearing interrupt checks to synchronous reads, batch callbacks and Bulk Copy. Retain the no-argument Runnable check and expose it on the writer. Define callback thread affinity and checkpoints around long transforms, split output and batch boundaries.
-- [ ] Extend the existing async(capacity, ThreadFactory) path with explicit threadFactory(...) configuration and deployment examples. Use Spring profiles for a Spring-owned bounded executor on standalone Tomcat and JNDI ManagedExecutorService on Liberty. Prefer synchronous writes inside submitted file tasks. For pipelining use Liberty ManagedThreadFactory or tracked local producers. Fail fast on missing managed resources. Never close server pools or silently create unmanaged threads in managed mode.
-- [ ] Add ImportTask.cancel(), awaitTermination(Duration), isTerminated(), getState(), getProgress(), onCancel(...) and ImportManager.cancelAll()/shutdown(Duration). Stop admission before cancelling active imports. Handle simultaneous submit/stop, repeated cancellation, rejected starts and one shared shutdown deadline.
+- [ ] Extend the existing async(capacity, ThreadFactory) path with explicit threadFactory(...) configuration and deployment examples. Use ContainerThreads for profile-free lookup. Prefer synchronous writes inside submitted file tasks. For pipelining use Liberty ManagedThreadFactory or tracked local producers. Fail fast on missing managed resources. Never close server pools or silently create unmanaged threads in managed mode.
 - [ ] Check shared cancellation on each timed full-queue offer and empty-queue poll. Wake both sides on failure or cancellation, including while draining buffered rows. Fail sibling imports promptly, preserve the first cause and attach cleanup failures. Restore interrupt status after cleanup.
 - [ ] Bound connection acquisition separately from the current 600 s bulk timeout. Provide an independent, driver-supported cancellation path for blocked JDBC writes on stop or producer failure. Respect ownership of borrowed connections. Document limits for uninterruptible I/O and user callbacks.
 - [ ] Coordinate cancellation with commitEvery and final commit. Prevent new commits after cancellation wins, distinguish in-flight/unknown outcomes and earlier committed batches, and bound rollback/close waits within the remaining deadline.
@@ -52,7 +51,7 @@ See [measurements](benchmarks/README.md) and [integration status](docs/STREAMING
 
 ## P2 — orchestration and experiments
 
-- [ ] Provide reusable column/import templates and Duration-based timeout settings. Add bounded multi-file orchestration with shared cancellation and a single completion callback after all workers exit. Run success-only follow-up work only on full success.
+- [ ] Provide reusable column/import templates and Duration-based timeout settings.
 - [ ] Measure stage times for read, parse, transform, queue wait and write. Compare MethodHandle and LambdaMetafactory with reflection, and evaluate sharing immutable plans across files without retaining class loaders.
 - [ ] Benchmark a specialized XLSX tokenizer and UTF-8 byte parsing against existing parsers before adopting either. Evaluate selective shared-string loading and column-local dictionaries under strict memory limits.
 - [ ] Compare batch object pooling, adaptive queue sizing, throughput-based backpressure, dynamic file concurrency and a lock-free SPSC queue against the bounded ArrayBlockingQueue baseline. Require measurable gains and equivalent shutdown behavior.

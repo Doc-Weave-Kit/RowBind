@@ -158,3 +158,7 @@ This example commits one file as an external transaction; do not confuse batch s
 ## Original work handoff
 
 Read this document and inspect the current code before editing. Implement P0 first, then P1. Avoid unrelated refactors. Retain Java 8 and existing core artifact compatibility. Report actual changes, test commands/results, integration limitations and commit IDs.
+
+## Managed execution
+
+Implemented profile-free JNDI resolution, bounded fail-fast file groups and cooperative reader interruption. Java 8 fake naming and executor tests passed. Real server shutdown remains unverified. See [deployment](CONTAINERS.md).

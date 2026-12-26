@@ -19,6 +19,7 @@ run_check() {
     java -Xmx32m -Djava.io.tmpdir="$tmp" -cp "$out/classes" "io.github.chrislee0.rowbind.$1" "${2:-}"
 }
 run_check RowBindTest
+run_check ConcurrencyChecks
 if [ "${1:-}" = wide ]; then
     java -Xms96m -Xmx96m -Djava.io.tmpdir="$tmp" -cp "$out/classes" io.github.chrislee0.rowbind.WideRead
 elif [ "$#" -gt 0 ]; then

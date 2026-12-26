@@ -53,6 +53,7 @@ final class RowScan<T> {
     }
 
     void checkpoint() {
+        if (Thread.currentThread().isInterrupted()) throw cancelled = new java.util.concurrent.CancellationException("Read interrupted");
         if (check != null) {
             try { check.run(); }
             catch (RuntimeException e) { cancelled = e; throw e; }

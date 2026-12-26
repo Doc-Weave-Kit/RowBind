@@ -1,0 +1,100 @@
+package io.github.chrislee0.rowbind;
+
+import java.time.Duration;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
+import static io.github.chrislee0.rowbind.ImportManager.Job;
+
+/** One fail-fast group. No worker waits for a sibling on the same executor. */
+public final class ImportTask {
+    public enum State { RUNNING, CANCELLING, CANCELLED, FAILED, SUCCEEDED }
+    private final CancellationToken token = new CancellationToken();
+    private final CountDownLatch done = new CountDownLatch(1);
+    private final ImportManager owner;
+    private final Job[] jobs;
+    private final Runnable success;
+    private final int lanes;
+    private final AtomicInteger next = new AtomicInteger(), completed = new AtomicInteger();
+    private final AtomicInteger remaining;
+    private volatile Throwable failure;
+    private volatile State state = State.RUNNING;
+
+    ImportTask(ImportManager owner, Job[] jobs, int lanes, Runnable success) {
+        this.owner = owner;
+        this.jobs = jobs;
+        this.lanes = lanes;
+        this.success = success;
+        remaining = new AtomicInteger(lanes);
+    }
+
+    void start(Executor executor) {
+        for (int i=0;i<lanes;i++) {
+            if (token.isCancelled()) { exit(); continue; }
+            try { executor.execute(this::work); }
+            catch (RuntimeException | Error e) {
+                fail(e);
+                for (;i<lanes;i++) exit();
+                throw e;
+            }
+        }
+    }
+
+    private void work() {
+        try {
+            while (true) {
+                token.run();
+                int index = next.getAndIncrement();
+                if (index >= jobs.length) break;
+                jobs[index].run(token);
+                token.run();
+                completed.incrementAndGet();
+            }
+        } catch (Throwable e) {
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+            fail(e);
+        } finally { exit(); }
+    }
+
+    private void fail(Throwable e) {
+        synchronized (this) {
+            if (failure != null) {
+                if (failure != e) failure.addSuppressed(e);
+            } else if (!(e instanceof CancellationException || e instanceof InterruptedException)) failure = e;
+        }
+        cancel();
+    }
+
+    private void exit() {
+        if (remaining.decrementAndGet() != 0) return;
+        try {
+            if (state == State.RUNNING && !token.isCancelled()) success.run();
+        } catch (Throwable e) { fail(e); }
+        finally {
+            synchronized (this) {
+                state = failure != null ? State.FAILED : state == State.CANCELLING || token.isCancelled() ? State.CANCELLED : State.SUCCEEDED;
+            }
+            owner.finished(this,lanes);
+            done.countDown();
+        }
+    }
+
+    public boolean cancel() {
+        synchronized (this) {
+            if (state != State.RUNNING) return false;
+            state = State.CANCELLING;
+        }
+        return token.cancel();
+    }
+    public CancellationToken.Registration onCancel(Runnable hook) { return token.onCancel(hook); }
+    public boolean isTerminated() { return done.getCount() == 0; }
+    public State getState() { return state; }
+    public int getProgress() { return completed.get(); }
+    public Throwable failure() { return failure != null ? failure : token.hookFailure(); }
+    static long nanos(Duration timeout) {
+        if (timeout.isNegative()) throw new IllegalArgumentException("Negative timeout");
+        return timeout.toNanos();
+    }
+    public boolean awaitTermination(Duration timeout) throws InterruptedException {
+        return done.await(nanos(timeout),TimeUnit.NANOSECONDS);
+    }
+}

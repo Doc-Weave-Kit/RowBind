@@ -243,3 +243,7 @@ long count = items.async(256).write(pool, () ->
 - One producer and one consumer exchange ordered rows through an ArrayBlockingQueue with backpressure. Capacity counts outputs, plus rows being produced, prefetched and sent. The producer copies arrays, byte arrays, Date, Timestamp and borrowed RowView values. Unsupported objects fail. Never share an active reader or mutable input concurrently. Callbacks cannot assume caller ThreadLocal or transaction context.
 - Failure on either side aborts the operation. The first published cause wins, with secondary errors suppressed where possible. Producer open I/O errors use UncheckedIOException. Interrupting the caller requests cancellation. Source close precedes completion and EOF publication cannot block on a full queue. Local transactions attempt rollback. Borrowed connections remain external. Previous commits survive. Reconcile outcomes if commit is already in progress or connectivity fails.
 - Queue waits use 50 ms intervals. Shutdown interrupts the producer and waits up to five seconds for termination. A timeout leaves termination unconfirmed. Do not publish or clean up staging before reconciliation. Uninterruptible user code or blocked JDBC can delay cancellation. Configure supported timeouts. Four parallel async imports use four additional producer threads.
+
+## Managed execution
+
+See [container setup and shutdown](CONTAINERS.md) for profile-free Spring wiring and bounded file groups.
