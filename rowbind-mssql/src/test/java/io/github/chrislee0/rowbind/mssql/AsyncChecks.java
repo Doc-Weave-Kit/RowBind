@@ -65,6 +65,8 @@ final class AsyncChecks {
             check(((Timestamp)stable[1]).getNanos()==123456700);
             check(((RowView)stable[2]).longValue(0)==1);
         }
+        try { BulkInput.snapshot(new Object[]{new Object[]{"mutable"}}); throw new AssertionError(); }
+        catch (IllegalArgumentException expected) { check(expected.getMessage().contains("column 1")); }
         try { BulkInput.snapshot(new Object[]{new ArrayList<>()}); throw new AssertionError(); }
         catch (IllegalArgumentException expected) { check(true); }
         session.calls.clear();

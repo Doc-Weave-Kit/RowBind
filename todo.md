@@ -15,11 +15,8 @@ See [measurements](benchmarks/README.md) and [integration status](docs/STREAMING
 
 - [ ] Document and stress pool starvation and lock cycles. Cover producers acquiring a second connection, database locks across queue waits, application locks held while joining and jobs awaiting children in the same saturated executor. Keep admission within connection and worker budgets.
 - [ ] Define propagation and cleanup of MDC, user context and ThreadLocal state. Never transfer Spring transaction state or JDBC connections to a producer. Test class-loader release on redeploy and cleanup on interrupted or exceptional exits.
-- [ ] Specify snapshot ownership for nested arrays, mutable custom values and reused row views. Reject unsafe values or require explicit copiers. Test mutation after enqueue and reuse after cancellation.
 
-## P1 — everyday workflows
 
-- [ ] Separate read, transform, driver and committed progress. Include source file, sheet, input row, split ordinal and destination column in actionable diagnostics.
 
 ## P1 — measured hot paths
 

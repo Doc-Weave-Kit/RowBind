@@ -37,6 +37,14 @@ final class FluentChecks {
                 .open(() -> RowBind.raw(ids).reusingCursor(id))) {
             input.hasNext(); throw new AssertionError();
         } catch (IllegalArgumentException expected) { }
+        List<ImportReport> events = new ArrayList<>();
+        WriterChecks.Session pool = new WriterChecks.Session();
+        RowBindBulkCopy.into("t").columns(integer("id")).asyncBlocks(2,3,2048).progress(2,events::add)
+            .write(pool.pool,RowBind.raw(ids).reusingCursor(id).<Object[]>mapMulti((r,out) -> {
+                out.accept(r); out.accept(r);
+            }), (conn,data) -> { while (data.next()) data.getRowData(); });
+        if (events.size()!=6 || events.get(0).physicalRow!=2 || events.get(0).splitOrdinal!=2
+                || events.get(0).driverRows!=2 || events.get(5).committedRows!=10) throw new AssertionError();
         System.out.println("Fluent API checks passed");
     }
 }

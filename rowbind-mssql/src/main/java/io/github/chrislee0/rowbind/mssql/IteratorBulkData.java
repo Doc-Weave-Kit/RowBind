@@ -70,8 +70,13 @@ public final class IteratorBulkData implements ISQLServerBulkData {
         finished = true; // Do not resume a failed or exhausted window.
         if (count == limit || !rows.hasNext()) return false;
         Object[] row = rows.next();
-        if (validation != BulkValidation.NONE) schema.checkWidth(row,count+1);
-        if (validation == BulkValidation.STRICT) schema.validateValues(row,count+1,buffers);
+        try {
+            if (validation != BulkValidation.NONE) schema.checkWidth(row,count+1);
+            if (validation == BulkValidation.STRICT) schema.validateValues(row,count+1,buffers);
+        } catch (IllegalArgumentException invalid) {
+            throw rows instanceof BulkInput ? ((BulkInput)rows).diagnostic(invalid) : invalid;
+        }
+        if (rows instanceof BulkInput) ((BulkInput)rows).delivered();
         positioned = true;
         current = row;
         count++;

@@ -105,6 +105,11 @@ public final class RowBindBulkCopy {
         return timeoutSeconds(Math.toIntExact(timeout.getSeconds() + (timeout.getNano()==0 ? 0 : 1)));
     }
 
+    public RowBindBulkCopy progress(long every, Consumer<ImportReport> listener) {
+        if (every < 1) throw new IllegalArgumentException("Positive interval required");
+        return with(c -> { c.interval = every; c.progress = Objects.requireNonNull(listener); });
+    }
+
     public RowBindBulkCopy onReport(Consumer<ImportReport> listener) {
         return with(c -> c.report = Objects.requireNonNull(listener));
     }
@@ -132,6 +137,10 @@ public final class RowBindBulkCopy {
                             boolean tableLock, boolean keepNulls, long commitEvery, BulkValidation validation,
                             int capacity, ImportOptions config) {
         this.capacity = capacity;
+        if (config.trace != (validation == BulkValidation.STRICT)) {
+            config = new ImportOptions(config);
+            config.trace = validation == BulkValidation.STRICT;
+        }
         this.config = config;
         this.table = table;
         this.schema = schema;
@@ -301,7 +310,7 @@ public final class RowBindBulkCopy {
                     if (commitEvery != 0) throw new IllegalStateException("commitEvery requires a DataSource");
                     if (!input.hasNext()) return 0;
                     IteratorBulkData data = new IteratorBulkData(input,schema,Long.MAX_VALUE,validation);
-                    try { sender.send(borrowed,data); } finally { input.sent += data.rowsRead(); }
+                    sender.send(borrowed,data);
                     if (input.hasNext()) throw new SQLException("Bulk copy stopped before EOF");
                     return data.rowsRead();
                 }
@@ -316,7 +325,7 @@ public final class RowBindBulkCopy {
                         boolean more;
                         do {
                             IteratorBulkData data = new IteratorBulkData(input,schema,window,validation);
-                            try { sender.send(connection,data); } finally { input.sent += data.rowsRead(); }
+                            sender.send(connection,data);
                             long count = data.rowsRead();
                             if (count == 0) throw new SQLException("Bulk copy did not consume a pending row");
                             // Preserve synchronous commit windows without reading ahead.
@@ -328,6 +337,7 @@ public final class RowBindBulkCopy {
                             connection.commit();
                             input.committed += count;
                             input.outcome = ImportReport.Outcome.LOCAL;
+                            input.progress();
                             total += count;
                             if (!probe) more = input.hasNext();
                         } while (more);

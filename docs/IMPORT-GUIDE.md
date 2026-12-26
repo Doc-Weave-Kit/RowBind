@@ -276,3 +276,17 @@ block can be filling and another draining, plus an incoming row. Oversize rows
 fail. This estimate is not a JVM memory cap. Block shells are recycled, rows
 are independent snapshots. Avoid blocks if producing a row needs a previous
 row to be acknowledged. See [measurements](../benchmarks/README.md).
+
+### Counters and ownership
+
+Use `writer.progress(10000, listener).onReport(finalListener)`. The JDBC caller
+publishes periodic snapshots after validation and at confirmed commits. Read and
+transformed counts may be ahead of driverRows. Committed rows exclude borrowed
+transactions. In STRICT mode and with reporting, an async row carries the last
+source location and split ordinal. Arbitrary iterators may read ahead or reorder
+rows, so retain your own keys for exact attribution in that case. Never treat
+a server exception as proof of a single offending row.
+
+The producer snapshots byte arrays, supported dates and RowView. Nested arrays
+and unrecognized mutable objects are rejected. Transform them to scalar values
+before enqueue. Do not mutate retained objects from another thread during copy.

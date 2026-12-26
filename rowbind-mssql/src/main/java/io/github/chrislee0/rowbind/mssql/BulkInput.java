@@ -24,12 +24,61 @@ final class BulkInput implements Iterator<Object[]>, AutoCloseable {
     private ArrayBlockingQueue<Block> free;
     private Block draining;
     private int nextRow;
+    private long producingRow, producingOrdinal;
+    long physicalRow, ordinal;
+    volatile java.nio.file.Path file;
+    volatile String sheet;
+
+    private static final class Located {
+        final Object[] values;
+        final long row, ordinal;
+        Located(Object[] values, long row, long ordinal) {
+            this.values = values;
+            this.row = row;
+            this.ordinal = ordinal;
+        }
+    }
+
+    private void locate(RowCursor<Object[]> cursor) {
+        file = cursor.file();
+        sheet = cursor.sheet();
+        sourceRows = cursor.sourceRows();
+        errors = cursor.readErrors();
+        long current = cursor.physicalRow();
+        producingOrdinal = current == producingRow ? producingOrdinal+1 : 1;
+        producingRow = current;
+    }
+
+    private void accept(Object item) {
+        if (item instanceof Located) {
+            Located located = (Located)item;
+            physicalRow = located.row;
+            ordinal = located.ordinal;
+            pending = located.values;
+        } else pending = (Object[])item;
+    }
+
+    void delivered() {
+        sent++;
+        if (config.progress != null && sent % config.interval == 0) progress();
+    }
+
+    void progress() {
+        if (config.progress != null) config.progress.accept(new ImportReport(this,null));
+    }
+
+    IllegalArgumentException diagnostic(IllegalArgumentException error) {
+        if (physicalRow == 0) return error;
+        return new IllegalArgumentException(error.getMessage()+" in "+file+
+                (sheet == null ? "" : " / "+sheet)+", row "+physicalRow+", output "+ordinal,error);
+    }
+
 
     private static final class Block {
-        final Object[][] rows;
+        final Object[] rows;
         int size;
         long bytes;
-        Block(int size) { rows = new Object[size][]; reset(); }
+        Block(int size) { rows = new Object[size]; reset(); }
         void reset() { size = 0; bytes = 32L+8L*rows.length; }
     }
     private final AtomicReference<Throwable> failure = new AtomicReference<>();
@@ -152,8 +201,13 @@ final class BulkInput implements Iterator<Object[]>, AutoCloseable {
                 if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
                 Object[] row = snapshot(cursor.next());
                 transformed++;
-                if (free == null) { publish(row); continue; }
-                long bytes = payload(row);
+                Object item = row;
+                if (config.progress != null || config.report != null || config.trace) {
+                    locate(cursor);
+                    item = new Located(row,producingRow,producingOrdinal);
+                }
+                if (free == null) { publish(item); continue; }
+                long bytes = payload(row)+(item == row ? 0 : 40);
                 if (block == null) block = acquire();
                 if (block.bytes + bytes > config.blockBytes && block.size != 0) {
                     publish(block);
@@ -162,7 +216,7 @@ final class BulkInput implements Iterator<Object[]>, AutoCloseable {
                 if (block.bytes + bytes > config.blockBytes)
                     throw new IllegalArgumentException("Async row exceeds block payload limit");
                 block.bytes += bytes;
-                block.rows[block.size++] = row;
+                block.rows[block.size++] = item;
                 if (block.size == block.rows.length) {
                     publish(block);
                     block = null;
@@ -175,6 +229,7 @@ final class BulkInput implements Iterator<Object[]>, AutoCloseable {
                 record(error instanceof IOException ? new UncheckedIOException((IOException)error) : error);
         } finally {
             if (opened != null) {
+                file = opened.file(); sheet = opened.sheet();
                 sourceRows = opened.sourceRows();
                 errors = opened.readErrors();
             }
@@ -250,7 +305,7 @@ final class BulkInput implements Iterator<Object[]>, AutoCloseable {
         if (sync != null) return sync.hasNext();
         while (pending == null) {
             if (draining != null) {
-                pending = draining.rows[nextRow];
+                accept(draining.rows[nextRow]);
                 draining.rows[nextRow++] = null;
                 if (nextRow == draining.size) {
                     draining.reset();
@@ -267,7 +322,7 @@ final class BulkInput implements Iterator<Object[]>, AutoCloseable {
                 if (row instanceof Block) {
                     draining = (Block)row;
                     nextRow = 0;
-                } else pending = (Object[])row;
+                } else accept(row);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new CancellationException("Bulk consumer interrupted");
@@ -277,7 +332,16 @@ final class BulkInput implements Iterator<Object[]>, AutoCloseable {
     }
 
     @Override public Object[] next() {
-        if (sync != null) { Object[] row = sync.next(); transformed++; return row; }
+        if (sync != null) {
+            Object[] row = sync.next();
+            transformed++;
+            if (config.progress != null || config.report != null || config.trace) {
+                locate(sync);
+                physicalRow = producingRow;
+                ordinal = producingOrdinal;
+            }
+            return row;
+        }
         if (pending == null && !hasNext()) throw new NoSuchElementException();
         Object[] row = pending;
         pending = null;
@@ -286,6 +350,7 @@ final class BulkInput implements Iterator<Object[]>, AutoCloseable {
 
     @Override public void close() {
         if (sync != null) {
+            file = sync.file(); sheet = sync.sheet();
             sourceRows = sync.sourceRows();
             errors = sync.readErrors();
             sync.close();

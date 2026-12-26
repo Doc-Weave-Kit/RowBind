@@ -172,3 +172,5 @@ Bounded blocks, sparse reset, shared native date decoding, decimal slices and ce
 Java 8 proxy tests now cover acquisition after timeout, blocked rollback, close, rejected abort and late producer exit. Dedicated cross-thread local pools may opt into bounded resource waits. See [deployment restrictions](CONTAINERS.md).
 
 Reader templates now create independent file sessions. Metadata-only sheet enumeration, header reads, bounded input staging, filter, flatMap and mapMulti passed the Java 8 workflow suite.
+
+Import progress now separates source, transformed, handed-off and committed rows. Checked asynchronous output carries source coordinates. Arbitrary reordering limits attribution.

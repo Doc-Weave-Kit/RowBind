@@ -6,6 +6,7 @@ import java.util.function.Consumer;
 
 /** Only modified before publication by the immutable writer. */
 final class ImportOptions {
+    boolean trace;
     int blockRows = 1;
     long blockBytes;
     ThreadFactory threads;
@@ -14,9 +15,11 @@ final class ImportOptions {
     Executor abort, resources;
     long acquire;
     long wait = TimeUnit.SECONDS.toNanos(5);
-    Consumer<ImportReport> report;
+    Consumer<ImportReport> report, progress;
+    long interval;
     ImportOptions() {}
     ImportOptions(ImportOptions other) {
+        trace = other.trace;
         blockRows = other.blockRows;
         blockBytes = other.blockBytes;
         threads = other.threads;
@@ -27,5 +30,7 @@ final class ImportOptions {
         acquire = other.acquire;
         wait = other.wait;
         report = other.report;
+        progress = other.progress;
+        interval = other.interval;
     }
 }

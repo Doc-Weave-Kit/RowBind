@@ -32,12 +32,15 @@ final class RowScan<T> {
     private long rowChars;
     private int width;
     boolean date1904;
+    final java.nio.file.Path file;
+    long physical;
     String sheet;
     long read, accepted, errors, tempBytes;
     T current;
     RuntimeException cancelled;
 
     RowScan(RowBind<?> reader, Mapping.Compiler<T> mapping, long headerRow, boolean excel) {
+        file = reader.file;
         this.mapping = mapping;
         this.headerRow = headerRow;
         this.excel = excel;
@@ -174,6 +177,7 @@ final class RowScan<T> {
             return false;
         }
         if (!nonempty) return false;
+        physical = number;
         read++;
         current = mapping == null ? (T)new RowView(buffer.text,buffer.kinds,header,excel,date1904,number,width)
                 : plan.bind(number,buffer,excel,date1904,this);
@@ -187,7 +191,7 @@ final class RowScan<T> {
     void error(long row,int col,String field,String text,RuntimeException cause) {
         errors++;
         if (policy == ErrorPolicy.FAIL_FAST || (threshold > 0 && errors >= threshold))
-            throw new IllegalArgumentException("Row " + row + ", column " + (col+1) + ", field " + field + ": invalid value",cause);
+            throw new IllegalArgumentException("Row " + row + ", column " + (col+1) + ", field " + field + ": invalid value in "+file+(sheet==null ? "" : " / "+sheet),cause);
         if (samples.size() < retention)
             samples.add(new RowError(sheet,col < 0 ? field : header.get(col),field,text,row,col+1,cause));
     }

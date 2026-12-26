@@ -37,6 +37,9 @@ public final class RowCursor<T> implements Iterator<T>, AutoCloseable {
 
     /** Source counters, including any prefetched row, before filtering or expansion. */
     public ReadReport report() { return root.report(); }
+    public java.nio.file.Path file() { return root.scan.file; }
+    public String sheet() { return root.scan.sheet; }
+    public long physicalRow() { return root.scan.physical; }
     public long sourceRows() { return root.scan.read; }
     public long readErrors() { return root.scan.errors; }
 

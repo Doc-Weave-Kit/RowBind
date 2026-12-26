@@ -25,7 +25,7 @@ public final class RowBind<T> {
     public enum Duplicate { ERROR, FIRST, LAST }
     private enum Format { CSV, XLSX, XLSB }
 
-    private final Path file;
+    final Path file;
     private final Format format;
     private final Mapping<T> mapping;
     private Charset charset = StandardCharsets.UTF_8;
@@ -198,7 +198,7 @@ public final class RowBind<T> {
     public List<String> sheetNames() throws IOException {
         checkExcel();
         RowBind<T> snapshot = template().apply(file);
-        RowScan<T> scan = new RowScan<>(snapshot,null,headerRow,true);
+        RowScan<T> scan = new RowScan<>(snapshot,null,snapshot.headerRow,true);
         scan.checkpoint();
         return Excel.names(file,format==Format.XLSB,scan);
     }
