@@ -30,7 +30,7 @@ final class WriterChecks {
                     calls.add(method.getName());
                     switch (method.getName()) {
                         case "setAutoCommit": check(Boolean.FALSE.equals(args[0])); break;
-                        case "commit": case "close": break;
+                        case "commit": case "close": case "abort": break;
                         case "rollback": if (failRollback) throw rollbackError; break;
                         default: throw new AssertionError(method);
                     }
@@ -75,6 +75,7 @@ final class WriterChecks {
             Session direct = new Session();
             DirectChecks.run(direct.pool,direct.connection);
             AsyncChecks.run(file);
+            CancellationChecks.run(file);
             check(windows.write(session.pool,rows(input),send) == 5);
             check(output.equals(Arrays.asList(1,2,3,4,5)));
             check(ends.equals(Arrays.asList(2,4,5)));

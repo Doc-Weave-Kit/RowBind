@@ -162,3 +162,5 @@ Read this document and inspect the current code before editing. Implement P0 fir
 ## Managed execution
 
 Implemented profile-free JNDI resolution, bounded fail-fast file groups and cooperative reader interruption. Java 8 fake naming and executor tests passed. Real server shutdown remains unverified. See [deployment](CONTAINERS.md).
+
+Bulk Copy now accepts shared cancellation, a caller-only check, Duration timeouts, opt-in dedicated JDBC abort and per-operation reports. The commit gate separates earlier confirmed windows from uncertain commits. Pool timeouts remain deployment settings.

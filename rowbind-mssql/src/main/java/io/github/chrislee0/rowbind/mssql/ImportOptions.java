@@ -1,0 +1,24 @@
+package io.github.chrislee0.rowbind.mssql;
+
+import io.github.chrislee0.rowbind.CancellationToken;
+import java.util.concurrent.*;
+import java.util.function.Consumer;
+
+/** Only modified before publication by the immutable writer. */
+final class ImportOptions {
+    ThreadFactory threads;
+    Runnable check;
+    CancellationToken token;
+    Executor abort;
+    long wait = TimeUnit.SECONDS.toNanos(5);
+    Consumer<ImportReport> report;
+    ImportOptions() {}
+    ImportOptions(ImportOptions other) {
+        threads = other.threads;
+        check = other.check;
+        token = other.token;
+        abort = other.abort;
+        wait = other.wait;
+        report = other.report;
+    }
+}

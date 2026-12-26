@@ -61,3 +61,39 @@ any application MDC in finally blocks. Use separate application lifecycle scopes
 最后一个工作线程在所有文件成功后执行一次后续操作。关闭时先停止任务组，再销毁本地池。
 返回 false 代表退出未确认。不可在同一个满载池中等待子任务，生产者不要持有应用锁或再次借连接。
 不要跨线程传递 Spring 事务或 JDBC 连接，应用自行设置并清理 MDC。容器和 SQL Server 实机未验证。
+
+## Bulk Copy
+
+```java
+ImportTask task = imports.submit(token -> writer
+    .cancellation(token)
+    .shutdownTimeout(Duration.ofSeconds(3))
+    .onReport(r -> log.info("confirmed rows {}", r.committedRows))
+    .write(dataSource, file));
+```
+
+For optional overlap use `writer.async(256, threads.threadFactory(localFactory))`.
+On Liberty use null as the fallback. The managed default is
+`java:comp/DefaultManagedThreadFactory`. A Tomcat fallback must return a fresh
+unstarted thread and the application must track its lifetime. The convenience
+`async(256)` creates an ordinary thread unless threadFactory was set first.
+The JDBC caller runs cancellationCheck and onReport. Reader callbacks run on
+the parser thread. Pass the same token to a custom reader or long transform.
+Set a pool acquisition timeout independently of the driver's bulk timeout.
+Only opt into abortOnCancel with a separate nonblocking cleanup executor and
+a pool that supports JDBC abort and evicts aborted connections. A borrowed
+Connection is never aborted. Test your wrapper, driver and network timeouts.
+
+Cancellation before the commit gate prevents that commit. An already admitted
+commit can succeed or have unknown outcome. Earlier windows remain committed.
+The per-write report covers iteration through cleanup (not factory creation
+or startup failure). A thrown report listener can follow a successful commit.
+Do not retry blindly. The shutdown timeout limits producer join only. Check
+producerTerminated separately from the task, which tracks file jobs. Blocking
+callbacks, pool waits, driver calls or cleanup can outlive a shutdown deadline.
+
+默认同步导入。需要流水线时显式传入受管线程工厂，JDBC 仍在调用线程执行。
+读取回调在解析线程，写入检查和报告在 JDBC 线程。长时间的自定义转换也应检查令牌。
+连接池获取、驱动写入、等待生产者退出和应用停机分别计时。只有明确支持 JDBC abort
+和连接淘汰的独占数据源才能启用 abortOnCancel，必须使用独立清理池。
+取消无法撤回已提交的窗口，在途提交结果可能未知。任务退出时仍需检查生产者是否终止。

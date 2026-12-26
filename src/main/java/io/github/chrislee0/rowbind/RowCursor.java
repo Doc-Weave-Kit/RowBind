@@ -37,6 +37,8 @@ public final class RowCursor<T> implements Iterator<T>, AutoCloseable {
 
     /** Source counters, including any prefetched row, before filtering or expansion. */
     public ReadReport report() { return root.report(); }
+    public long sourceRows() { return root.scan.read; }
+    public long readErrors() { return root.scan.errors; }
 
     /** Map one input to one output without building a collection. Transfers ownership like transform. */
     public <R> RowCursor<R> map(Function<? super T, ? extends R> mapper) {

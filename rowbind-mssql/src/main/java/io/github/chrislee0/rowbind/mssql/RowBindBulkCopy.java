@@ -12,6 +12,10 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Arrays;
+import java.time.Duration;
+import java.util.concurrent.Executor;
+import java.util.function.Consumer;
+import io.github.chrislee0.rowbind.CancellationToken;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Function;
@@ -30,7 +34,7 @@ public final class RowBindBulkCopy {
     private final long commitEvery;
     private final BulkValidation validation;
     private final int capacity;
-    private final ThreadFactory threads;
+    private final ImportOptions config;
 
     @FunctionalInterface
     public interface CursorFactory {
@@ -39,13 +43,51 @@ public final class RowBindBulkCopy {
 
     /** One producer for file reading and transformation. The caller remains the JDBC consumer. */
     public RowBindBulkCopy async(int capacity) {
-        return async(capacity,task -> new Thread(task,"rowbind-producer"));
+        return async(capacity,config.threads != null ? config.threads : task -> new Thread(task,"rowbind-producer"));
     }
 
     public RowBindBulkCopy async(int capacity, ThreadFactory threads) {
         if (capacity < 1) throw new IllegalArgumentException("Expected positive queue capacity");
         return new RowBindBulkCopy(table,schema,batchSize,timeout,tableLock,keepNulls,commitEvery,
-                validation,capacity,Objects.requireNonNull(threads,"threads"));
+                validation,capacity,config).threadFactory(threads);
+    }
+
+    private RowBindBulkCopy with(Consumer<ImportOptions> change) {
+        ImportOptions copy = new ImportOptions(config);
+        change.accept(copy);
+        return new RowBindBulkCopy(table,schema,batchSize,timeout,tableLock,keepNulls,commitEvery,validation,capacity,copy);
+    }
+
+    public RowBindBulkCopy threadFactory(ThreadFactory threads) {
+        return with(c -> c.threads = Objects.requireNonNull(threads));
+    }
+
+    /** Called only on the JDBC caller. Use cancellation(token) for both sides. */
+    public RowBindBulkCopy cancellationCheck(Runnable check) {
+        return with(c -> c.check = Objects.requireNonNull(check));
+    }
+
+    public RowBindBulkCopy cancellation(CancellationToken token) {
+        return with(c -> c.token = Objects.requireNonNull(token));
+    }
+
+    /** Opt in only for a dedicated DataSource whose connections support JDBC abort. */
+    public RowBindBulkCopy abortOnCancel(Executor cleanupExecutor) {
+        return with(c -> c.abort = Objects.requireNonNull(cleanupExecutor));
+    }
+
+    public RowBindBulkCopy shutdownTimeout(Duration wait) {
+        if (wait.isNegative()) throw new IllegalArgumentException("Negative timeout");
+        return with(c -> c.wait = wait.toNanos());
+    }
+
+    public RowBindBulkCopy timeout(Duration timeout) {
+        if (timeout.isNegative()) throw new IllegalArgumentException("Negative timeout");
+        return timeoutSeconds(Math.toIntExact(timeout.getSeconds() + (timeout.getNano()==0 ? 0 : 1)));
+    }
+
+    public RowBindBulkCopy onReport(Consumer<ImportReport> listener) {
+        return with(c -> c.report = Objects.requireNonNull(listener));
     }
 
     public static Destination into(String table) {
@@ -63,15 +105,15 @@ public final class RowBindBulkCopy {
         }
 
         public RowBindBulkCopy columns(List<BulkColumn> columns) {
-            return new RowBindBulkCopy(table,new BulkSchema(columns),262144,600,false,true,0,BulkValidation.BASIC,0,null);
+            return new RowBindBulkCopy(table,new BulkSchema(columns),262144,600,false,true,0,BulkValidation.BASIC,0,new ImportOptions());
         }
     }
 
     private RowBindBulkCopy(String table, BulkSchema schema, int batchSize, int timeout,
                             boolean tableLock, boolean keepNulls, long commitEvery, BulkValidation validation,
-                            int capacity, ThreadFactory threads) {
+                            int capacity, ImportOptions config) {
         this.capacity = capacity;
-        this.threads = threads;
+        this.config = config;
         this.table = table;
         this.schema = schema;
         this.batchSize = batchSize;
@@ -84,32 +126,32 @@ public final class RowBindBulkCopy {
 
     /** Defaults to BASIC. Select STRICT for value checks or NONE for trusted producers. */
     public RowBindBulkCopy validation(BulkValidation level) {
-        return new RowBindBulkCopy(table,schema,batchSize,timeout,tableLock,keepNulls,commitEvery,level,capacity,threads);
+        return new RowBindBulkCopy(table,schema,batchSize,timeout,tableLock,keepNulls,commitEvery,level,capacity,config);
     }
 
     /** Driver batch size, independent of transaction boundaries. */
     public RowBindBulkCopy batchSize(int rows) {
         if (rows < 1) throw new IllegalArgumentException("Expected positive batch size");
-        return new RowBindBulkCopy(table,schema,rows,timeout,tableLock,keepNulls,commitEvery,validation,capacity,threads);
+        return new RowBindBulkCopy(table,schema,rows,timeout,tableLock,keepNulls,commitEvery,validation,capacity,config);
     }
 
     public RowBindBulkCopy timeoutSeconds(int seconds) {
         if (seconds < 0) throw new IllegalArgumentException("Negative timeout");
-        return new RowBindBulkCopy(table,schema,batchSize,seconds,tableLock,keepNulls,commitEvery,validation,capacity,threads);
+        return new RowBindBulkCopy(table,schema,batchSize,seconds,tableLock,keepNulls,commitEvery,validation,capacity,config);
     }
 
     public RowBindBulkCopy tableLock(boolean enabled) {
-        return new RowBindBulkCopy(table,schema,batchSize,timeout,enabled,keepNulls,commitEvery,validation,capacity,threads);
+        return new RowBindBulkCopy(table,schema,batchSize,timeout,enabled,keepNulls,commitEvery,validation,capacity,config);
     }
 
     public RowBindBulkCopy keepNulls(boolean enabled) {
-        return new RowBindBulkCopy(table,schema,batchSize,timeout,tableLock,enabled,commitEvery,validation,capacity,threads);
+        return new RowBindBulkCopy(table,schema,batchSize,timeout,tableLock,enabled,commitEvery,validation,capacity,config);
     }
 
     /** DataSource only. Earlier output windows remain committed on subsequent failure. */
     public RowBindBulkCopy commitEvery(long outputRows) {
         if (outputRows < 1) throw new IllegalArgumentException("Expected positive window size");
-        return new RowBindBulkCopy(table,schema,batchSize,timeout,tableLock,keepNulls,outputRows,validation,capacity,threads);
+        return new RowBindBulkCopy(table,schema,batchSize,timeout,tableLock,keepNulls,outputRows,validation,capacity,config);
     }
 
     /** Direct file import. Required headers default to destination names unless from() overrides them. */
@@ -168,12 +210,12 @@ public final class RowBindBulkCopy {
 
     BulkInput open(CursorFactory factory) throws IOException {
         Objects.requireNonNull(factory,"factory");
-        return capacity == 0 ? new BulkInput(factory.open()) : new BulkInput(capacity,factory,threads,null);
+        return capacity == 0 ? new BulkInput(factory.open(),config) : new BulkInput(capacity,factory,config,null);
     }
 
     private BulkInput take(RowCursor<Object[]> rows) {
         Objects.requireNonNull(rows,"rows");
-        return capacity == 0 ? new BulkInput(rows) : new BulkInput(capacity,() -> rows,threads,rows);
+        return capacity == 0 ? new BulkInput(rows,config) : new BulkInput(capacity,() -> rows,config,rows);
     }
 
     long write(DataSource pool, RowCursor<Object[]> rows, Sender sender) throws SQLException {
@@ -185,6 +227,8 @@ public final class RowBindBulkCopy {
     }
 
     long execute(DataSource pool, Connection borrowed, BulkInput rows, Sender sender) throws SQLException {
+        Throwable error = null;
+        if (pool == null) rows.outcome = ImportReport.Outcome.CALLER_MANAGED;
         try (BulkInput input = rows) {
             try {
                 if (pool == null) {
@@ -192,12 +236,14 @@ public final class RowBindBulkCopy {
                     if (commitEvery != 0) throw new IllegalStateException("commitEvery requires a DataSource");
                     if (!input.hasNext()) return 0;
                     IteratorBulkData data = new IteratorBulkData(input,schema,Long.MAX_VALUE,validation);
-                    sender.send(borrowed,data);
+                    try { sender.send(borrowed,data); } finally { input.sent += data.rowsRead(); }
                     if (input.hasNext()) throw new SQLException("Bulk copy stopped before EOF");
                     return data.rowsRead();
                 }
                 if (!input.hasNext()) return 0;
-                try (Connection connection = pool.getConnection()) {
+                try (Connection connection = pool.getConnection();
+                     CancellationToken.Registration abort = input.attach(connection)) {
+                    input.check();
                     connection.setAutoCommit(false);
                     try {
                         long total = 0;
@@ -205,7 +251,7 @@ public final class RowBindBulkCopy {
                         boolean more;
                         do {
                             IteratorBulkData data = new IteratorBulkData(input,schema,window,validation);
-                            sender.send(connection,data);
+                            try { sender.send(connection,data); } finally { input.sent += data.rowsRead(); }
                             long count = data.rowsRead();
                             if (count == 0) throw new SQLException("Bulk copy did not consume a pending row");
                             // Preserve synchronous commit windows without reading ahead.
@@ -213,8 +259,10 @@ public final class RowBindBulkCopy {
                             more = probe && input.hasNext();
                             if (count < window && more)
                                 throw new SQLException("Bulk copy stopped before the end of its window");
-                            input.check();
+                            input.beginCommit();
                             connection.commit();
+                            input.committed += count;
+                            input.outcome = ImportReport.Outcome.LOCAL;
                             total += count;
                             if (!probe) more = input.hasNext();
                         } while (more);
@@ -223,6 +271,7 @@ public final class RowBindBulkCopy {
                         Throwable first = input.stop(failure);
                         try { connection.rollback(); }
                         catch (SQLException | RuntimeException | Error cleanup) {
+                            input.outcome = ImportReport.Outcome.UNKNOWN;
                             if (cleanup != first) first.addSuppressed(cleanup);
                         }
                         throw BulkInput.propagate(first);
@@ -230,6 +279,17 @@ public final class RowBindBulkCopy {
                 }
             } catch (SQLException | RuntimeException | Error failure) {
                 throw BulkInput.propagate(input.stop(failure));
+            }
+        } catch (SQLException | RuntimeException | Error failure) {
+            error = failure;
+            throw failure;
+        } finally {
+            if (config.report != null) {
+                try { config.report.accept(new ImportReport(rows,error)); }
+                catch (RuntimeException | Error observer) {
+                    if (error == null) throw observer;
+                    if (error != observer) error.addSuppressed(observer);
+                }
             }
         }
     }

@@ -7,19 +7,16 @@ See [measurements](benchmarks/README.md) and [integration status](docs/STREAMING
 
 ## P0 — shutdown and failure handling first
 
-- [ ] Add a shared CancellationToken and default non-clearing interrupt checks to synchronous reads, batch callbacks and Bulk Copy. Retain the no-argument Runnable check and expose it on the writer. Define callback thread affinity and checkpoints around long transforms, split output and batch boundaries.
-- [ ] Extend the existing async(capacity, ThreadFactory) path with explicit threadFactory(...) configuration and deployment examples. Use ContainerThreads for profile-free lookup. Prefer synchronous writes inside submitted file tasks. For pipelining use Liberty ManagedThreadFactory or tracked local producers. Fail fast on missing managed resources. Never close server pools or silently create unmanaged threads in managed mode.
-- [ ] Check shared cancellation on each timed full-queue offer and empty-queue poll. Wake both sides on failure or cancellation, including while draining buffered rows. Fail sibling imports promptly, preserve the first cause and attach cleanup failures. Restore interrupt status after cleanup.
-- [ ] Bound connection acquisition separately from the current 600 s bulk timeout. Provide an independent, driver-supported cancellation path for blocked JDBC writes on stop or producer failure. Respect ownership of borrowed connections. Document limits for uninterruptible I/O and user callbacks.
-- [ ] Coordinate cancellation with commitEvery and final commit. Prevent new commits after cancellation wins, distinguish in-flight/unknown outcomes and earlier committed batches, and bound rollback/close waits within the remaining deadline.
-- [ ] Replace the fixed 5 s producer wait with shutdownTimeout(Duration). Track late exits and report unconfirmed termination, live workers and stalled stages. Test blocked I/O, ignored interrupts, stuck rollback, failed cancellation and thread leaks with controlled fakes and bounded waits.
+- [ ] Exercise delayed pool acquisition and blocked abort against controlled fakes. Supply a bounded acquisition strategy for pools without a configured wait limit.
+- [ ] Exercise stuck rollback and close. Track late JDBC cleanup without returning an in-use connection to its pool.
+- [ ] Track producers beyond a timed-out join and expose live workers and stalled stages. Stress uncooperative I/O and failed abort.
 
 ## P0 — common APIs
 
 - [ ] Replace the map/mapPrefix overload family with one fluent field specification for aliases, prefix matching, conversion and formatting. Unify DTO, raw and Object[] entry points across preview, cursor and batch reads.
 - [ ] Add writer.map(...).write(...) and writer.transform(...).write(...) shortcuts over the existing cursor pipeline. Preserve lazy one-to-one and one-to-many iteration, cancellation and cursor ownership.
 - [ ] Extend BulkColumn.from(...) to ordered aliases with explicit ambiguity rules. Add per-column format(...) and convert(...) using the shared conversion plan.
-- [ ] Return an ImportReport with source, transformed, handed-to-driver and confirmed committed counts, errors and elapsed time. Distinguish unknown and caller-managed commits. Make partial reports available on failure.
+- [ ] Add a report-returning terminal covering synchronous factory-open and producer startup failures as well as the existing onReport delivery.
 
 ## P0 — throughput and allocation
 
