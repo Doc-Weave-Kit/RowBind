@@ -43,6 +43,7 @@ public final class RowBindTest {
             projection(csv);
             mappings(csv);
             conversions(csv);
+            isoDates();
             batches(csv);
             excel(xlsx);
             formulas(xlsx);
@@ -61,6 +62,26 @@ public final class RowBindTest {
             Files.deleteIfExists(xlsx);
             Files.deleteIfExists(xlsb);
         }
+    }
+
+    private static void isoDates() throws Exception {
+        ProjectedColumn.Decoder time = ProjectedColumn.decoder(LocalDateTime.class);
+        ProjectedColumn.Decoder day = ProjectedColumn.decoder(LocalDate.class);
+        for (String suffix : Arrays.asList("","T00:00","t09:08:07","T09:08:07"," 09:08:07.1",
+                "T09:08:07.01","T09:08:07.001","T09:08:07.1234567","T09:08:07.999999999")) {
+            String text = "2024-02-29"+suffix;
+            LocalDateTime expected = suffix.isEmpty() ? LocalDate.of(2024,2,29).atStartOfDay()
+                    : LocalDateTime.parse(text.replace(' ','T'));
+            eq(expected,time.decode(text,false,false));
+            eq(expected.toLocalDate(),day.decode(text,false,false));
+        }
+        for (String invalid : Arrays.asList("2025-02-29","2026-00-01","2025-99-01T09:08:07",
+                "2025-01-01T24:00:00","2025-01-01T12:60:00","2025-01-01T00:00:60",
+                "2025-01-01T00:00:00.1234567890","2025-01-01T00:00:00.0x","abcd-12-01T00:00:00")) {
+            expect(java.time.DateTimeException.class,() -> time.decode(invalid,false,false),"");
+        }
+        eq(LocalDateTime.of(1900,3,2,0,0),time.decode("61.9999999999",true,false));
+        eq(LocalDateTime.of(1904,1,1,0,0),time.decode("0",true,true));
     }
 
     private static void arrayProjection(Path csv, Path xlsx, Path xlsb) throws Exception {
