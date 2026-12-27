@@ -205,3 +205,7 @@ The reader compiles the header into a column-to-slot lookup. Each scan owns a re
 Run `sh verify.sh` with a JDK. The standalone checks require no test framework. For a constrained-heap run use `sh verify.sh 12000000`. It generates temporary input files and verifies each object in 5,000-row batches under `-Xmx32m`. XLSX and XLSB data sets are each capped at 1,048,575 rows plus a header. Maven runs the core checks during the test phase.
 
 Run `sh verify.sh wide` for a 96 MiB heap benchmark of 50,000 rows and 100 columns per format, mapping 10 or all 100 columns. Each case warms up twice and reports the median of five scans. Time includes row verification and excludes input generation and database writes. CPU time and allocated bytes refer to the reading thread, with -1 for unavailable counters. Allocated bytes per row measure allocation volume, not peak memory. Compare versions using the same JVM, machine and benchmark sources.
+
+## License
+
+This project is licensed under the [Apache License 2.0](LICENSE). Third-party components retain their respective licenses.
