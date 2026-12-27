@@ -66,7 +66,7 @@ public final class IteratorBulkData implements ISQLServerBulkData {
         ImportMetrics metrics = rows instanceof BulkInput ? ((BulkInput)rows).metrics : null;
         Check selected;
         switch (validation) {
-            case NONE: check = TRUST; return;
+            case NONE: selected = TRUST; break;
             case BASIC: selected = schema::checkWidth; break;
             case STRICT: selected = (row,number) -> {
                 schema.checkWidth(row,number);
@@ -74,7 +74,7 @@ public final class IteratorBulkData implements ISQLServerBulkData {
             }; break;
             default: throw new AssertionError(validation);
         }
-        check = metrics == null ? selected : (row,number) -> {
+        check = metrics == null || validation == BulkValidation.NONE ? selected : (row,number) -> {
             long start = metrics.validation.start();
             try { selected.validate(row,number); }
             finally { metrics.validation.finish(start); }
