@@ -8,6 +8,13 @@
   <name>RowBind</name>
   <description>Stream CSV, XLSX and XLSB records into Java objects with a single Java 8 API.</description>
   <url>https://github.com/Doc-Weave-Kit/RowBind</url>
+  <licenses>
+    <license>
+      <name>Apache License, Version 2.0</name>
+      <url>https://www.apache.org/licenses/LICENSE-2.0</url>
+      <distribution>repo</distribution>
+    </license>
+  </licenses>
   <scm>
     <connection>scm:git:https://github.com/Doc-Weave-Kit/RowBind.git</connection>
     <developerConnection>scm:git:ssh://git@github.com/Doc-Weave-Kit/RowBind.git</developerConnection>
