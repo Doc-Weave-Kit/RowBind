@@ -3,40 +3,55 @@ package io.github.chrislee0.rowbind;
 import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
 
-/** Per group, with one timestamp per worker. Only file boundaries update the timing. */
+/** Per group, with one timestamp per worker. Guarded by the owning task lock. */
 final class ImportTiming {
     private static final long IDLE = Long.MIN_VALUE;
     private static final double MINUTE = TimeUnit.MINUTES.toNanos(1);
     private final long[] started;
     private double elapsedNanos;
-    private volatile int completed;
+    private int completed;
 
     ImportTiming(int lanes) {
         started = new long[lanes];
         Arrays.fill(started, IDLE);
     }
 
-    synchronized void start(int lane, long now) {
+    void start(int lane, long now) {
         started[lane] = now;
     }
 
-    synchronized void complete(int lane, long now) {
-        elapsedNanos += now - started[lane];
+    void complete(int lane, long now) {
+        elapsedNanos += Math.max(1L, now - started[lane]);
         started[lane] = IDLE;
         completed++;
     }
 
+    void abandon(int lane) { started[lane] = IDLE; }
+
+    int active() {
+        int count = 0;
+        for (long stamp : started) if (stamp != IDLE) count++;
+        return count;
+    }
+
     int completed() { return completed; }
 
-    synchronized double averageMinutes() {
+    double averageMinutes() {
         return completed == 0 ? -1 : elapsedNanos / completed / MINUTE;
     }
 
-    synchronized long remainingMinutes(int total, long now) {
-        if (completed == total) return 0;
-        if (completed == 0) return -1;
+    long remainingMinutes(int total, long now) {
+        return remainingMinutes(total, now, null);
+    }
 
-        double mean = elapsedNanos / completed;
+    long remainingMinutes(int total, long now, Double initial) {
+        if (completed == total) return 0;
+        if (completed == 0 && initial == null) return -1;
+
+        // Start with history, then fade it out over one round of real samples.
+        int prior = initial == null ? 0 : Math.max(0, started.length - completed);
+        double mean = prior == 0 ? elapsedNanos / completed
+                : (elapsedNanos + initial * MINUTE * prior) / (completed + prior);
         int queued = total - completed;
         double[] available = new double[started.length];
         for (int i = 0; i < started.length; i++) {

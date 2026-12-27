@@ -339,22 +339,38 @@ long count = items.async(256).write(pool, () ->
 
 See [container setup and shutdown](CONTAINERS.md) for profile-free Spring wiring and bounded file groups.
 
-### File progress and time estimates
+### Ordered groups, progress and history
 
-Submit one job per file. Poll the returned `ImportTask` from a status endpoint. Concurrent groups and retries each start with fresh samples.
+Submit one job per file. Groups start in declaration order. Files within a group are claimed in list order and can finish in any order. The next group starts only after every job in the previous group has returned successfully and its workers have exited the group. No worker blocks waiting for its peers. Use a single shared counter **after** splitting to keep output IDs of different groups separate. Finish all writes before each job returns.
 
 ```java
-ImportTask task = imports.submit(jobs, this::afterAllFiles);
-int completed = task.getProgress();
-int total = task.getTotalFiles();
-double minutesPerFile = task.getAverageMinutesPerFile();
-long minutesLeft = task.getEstimatedRemainingMinutes();
+// At startup, e.g. in @PostConstruct
+imports.restoreAverageMinutes(history.loadAverageMinutes());
+
+// Submit one plan
+ImportTask task = imports.plan()
+        .group("GroupA", jobsA)
+        .group("GroupB", jobsB)
+        .onSuccess(status -> {
+            publishStaging();
+            history.saveAverageMinutes(status.completedAverages());
+        })
+        .submit();
+
+// From the controller, even before the first run
+ImportStatus page = imports.current().snapshot();
+for (ImportStatus.Group group : page.groups) {
+    Double last = group.lastAverageMinutesPerFile;
+}
 ```
 
-- The average is the elapsed time spent in each successful job, including reading, transformation and writing. It excludes executor queue time and the success callback. It returns `-1` before the first success. A failed or cancelled group retains the average of completed jobs.
-- The estimate uses the group's reserved workers and the age of each running file. It assigns queued files to the next available workers at the observed mean duration. With four workers and 20 files, if the first four finish together in 10 minutes, the average is 10 and the estimate is 40 minutes. Two minutes into the next four, it is 38.
-- Remaining minutes round up, with a minimum of 1 while files remain. Expect `-1` before the first success, during cancellation and after cancellation or failure. A value of 0 covers completed file work, including `FINALIZING`. Check `getState()` for the outcome and `isTerminated()` for cleanup.
-- A few short files finishing first, varying row expansion, executor contention and blocked JDBC calls can skew estimates. No rows are sampled or counted for timing. File boundaries update the timing and polling reads worker timestamps.
+- An untagged `group(jobs)` or `submit(jobs, onSuccess)` uses `default`. Tags are trimmed, case-sensitive and unique in a plan. Empty groups are rejected. A plan reserves up to the width of its largest group within the manager's available worker budget. The reservation spans all groups. The caller owns the executor.
+- Use one manager per independently monitored import and prevent overlapping runs on shared staging tables. `current()` always refers to the latest submission. Keep the returned task to monitor a particular run. `task.cancel()` requests cancellation of the whole plan. A cancelled or failed group skips subsequent groups. Earlier commits survive. Check `isTerminated()` before reusing staging resources.
+- `restoreAverageMinutes(Map<String,Double>)` accepts positive finite minutes before the first submission. Start with an empty map if the database has no records. Before the first run, the IDLE snapshot lists restored tags only. Query `groups` for the list and call `getGroup(tag)` only for a known tag. Unknown tags throw. A successful callback updates the in-memory history. Application code owns persistence. If you publish and save history separately, reconcile partial success before retrying.
+- The immutable snapshot exposes state, current group, total, completed and active file counts, percentage, current mean, ETA and ordered group rows. Group rows separate the observed `averageMinutesPerFile` from the most recent successful `lastAverageMinutesPerFile`. Cancellation and failure keep the previous successful averages. Unknown measurements are JSON null. Legacy numeric task getters return -1 when unavailable.
+- Optional `initialAverageMinutes("GroupB", 20)` after declaring B overrides its starting estimate for this run. The historical or supplied estimate fades out over the first round of completed files in that group. With four workers, one completion uses 25% observed and 75% previous, and four use only observations. Without history, ETA starts at the first completion. The displayed current average always uses measured job time alone.
+- Each group accounts for concurrent workers, elapsed time of active jobs and incomplete final rounds. Group estimates round up to minutes. The total adds the sequential estimates and stays unknown if any unfinished group lacks an estimate. With four workers and ten files in each group, 12 and 20 minutes per file yield 36 + 60 = 96 minutes. No row sampling or pre-scan is needed.
+- File progress can be 100% and ETA zero in `FINALIZING`. The callback runs once outside the task lock and cannot be cancelled. A callback failure marks the plan `FAILED` even if all file jobs succeeded. The overall outcome comes from `state`.
 
 ## Direct projection rules
 

@@ -10,6 +10,7 @@ public final class ConcurrencyChecks {
     private static void check(boolean ok) { if (!ok) throw new AssertionError(); }
     public static void main(String[] args) throws Exception {
         timingChecks();
+        GroupedImportChecks.run();
         ContainerThreads.Lookup missing = n -> { throw new NameNotFoundException(n); };
         Executor local = Runnable::run;
         check(new ContainerThreads("Apache Tomcat/9",missing).executor(local) == local);
@@ -119,7 +120,8 @@ public final class ConcurrencyChecks {
         ImportTask fresh = imports.submit(t -> { entered.countDown(); unblock.await(); });
         try {
             check(entered.await(3,TimeUnit.SECONDS));
-            check(fresh.getAverageMinutesPerFile()==-1 && fresh.getEstimatedRemainingMinutes()==-1);
+            check(fresh.getAverageMinutesPerFile()==-1 && fresh.getEstimatedRemainingMinutes()>=1);
+            check(fresh.getGroup("default").lastAverageMinutesPerFile.equals(task.getGroup("default").averageMinutesPerFile));
             check(fresh.cancel() && fresh.getEstimatedRemainingMinutes()==-1);
         } finally { unblock.countDown(); }
         check(fresh.awaitTermination(Duration.ofSeconds(3)) && fresh.getProgress()==0);

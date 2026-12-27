@@ -3,6 +3,7 @@ package io.github.chrislee0.rowbind;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.Consumer;
 
 /** Bounded admission across groups. The caller owns the executor. */
 public final class ImportManager {
@@ -12,6 +13,8 @@ public final class ImportManager {
     private final Set<ImportTask> active = new HashSet<>();
     private int reserved;
     private boolean stopped;
+    private final Map<String,Double> history = new LinkedHashMap<>();
+    private volatile ImportTask current = ImportTask.idle(Collections.emptyMap());
 
     public ImportManager(Executor executor, int parallelism) {
         if (parallelism < 1) throw new IllegalArgumentException("parallelism");
@@ -37,31 +40,52 @@ public final class ImportManager {
         };
     }
 
+    /** Restore successful per-tag averages at application startup, before submitting any work. */
+    public void restoreAverageMinutes(Map<String,Double> averages) {
+        Map<String,Double> copy = new LinkedHashMap<>();
+        averages.forEach((tag,value) -> {
+            if (copy.put(ImportPlan.tag(tag),ImportPlan.minutes(value)) != null)
+                throw new IllegalArgumentException("Duplicate group: " + tag);
+        });
+        synchronized (this) {
+            if (stopped || current.getState() != ImportTask.State.IDLE)
+                throw new IllegalStateException("Restore history before the first import");
+            history.clear();
+            history.putAll(copy);
+            current = ImportTask.idle(copy);
+        }
+    }
+
+    /** Latest submitted plan, including after termination. Before submission this is IDLE. */
+    public ImportTask current() { return current; }
+    public ImportPlan plan() { return new ImportPlan(this); }
+
     public ImportTask submit(Job job) {
         return submit(Collections.singletonList(job),() -> {});
     }
 
-    /**
-     * Use one job per file for file progress and time estimates on the returned task.
-     * Concurrent groups do not share timing samples. The success callback is not timed.
-     */
     public ImportTask submit(List<Job> jobs, Runnable onSuccess) {
-        Job[] copy = jobs.toArray(new Job[0]);
-        for (Job job : copy) Objects.requireNonNull(job);
-        if (copy.length == 0) throw new IllegalArgumentException("Empty job group");
+        return plan().group(jobs).onSuccess(onSuccess).submit();
+    }
+
+    ImportTask submit(Map<String,Job[]> groups, Map<String,Double> initial, Consumer<ImportStatus> success) {
+        int width = 0;
+        for (Job[] jobs : groups.values()) width = Math.max(width, jobs.length);
         ImportTask task;
         synchronized (this) {
             if (stopped || reserved == parallelism) throw new RejectedExecutionException("Stopped or full");
-            int lanes = Math.min(copy.length,parallelism-reserved);
-            task = new ImportTask(this,copy,lanes,Objects.requireNonNull(onSuccess));
+            int lanes = Math.min(width, parallelism-reserved);
+            task = new ImportTask(this,executor,groups,lanes,history,initial,success);
             active.add(task);
             reserved += lanes;
+            current = task;
         }
-        task.start(executor);
+        task.start();
         return task;
     }
 
-    synchronized void finished(ImportTask task, int lanes) {
+    synchronized void finished(ImportTask task, int lanes, Map<String,Double> averages) {
+        history.putAll(averages);
         active.remove(task);
         reserved -= lanes;
     }

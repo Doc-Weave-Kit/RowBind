@@ -339,22 +339,38 @@ long count = items.async(256).write(pool, () ->
 
 参见[免 Profile 的 Spring 配置、文件并发与停机](CONTAINERS.md)。
 
-### 文件进度与剩余时间
+### 顺序分组、文件进度与历史耗时
 
-每个文件提交一个 Job，状态接口通过 `ImportManager.submit()` 返回的 `ImportTask` 查询。每批独立统计，重新提交时从头计算。
+每个文件对应一个 Job。按声明顺序执行各组，组内按列表顺序领取文件，并行完成。上一组所有文件成功返回、工作线程退出该组后，才会调度下一组。线程之间无需阻塞等待。要让两组 recordId 不交替，在**拆行之后**为每条输出记录使用同一个计数器，且每个 Job 应等待自己的写入全部结束再返回。
 
 ```java
-ImportTask task = imports.submit(jobs, this::afterAllFiles);
-int completed = task.getProgress();
-int total = task.getTotalFiles();
-double minutesPerFile = task.getAverageMinutesPerFile();
-long minutesLeft = task.getEstimatedRemainingMinutes();
+// 应用启动时放在 @PostConstruct 中
+imports.restoreAverageMinutes(history.loadAverageMinutes());
+
+// 提交整批导入
+ImportTask task = imports.plan()
+        .group("GroupA", jobsA)
+        .group("GroupB", jobsB)
+        .onSuccess(status -> {
+            publishStaging();
+            history.saveAverageMinutes(status.completedAverages());
+        })
+        .submit();
+
+// Controller 在首次导入前也可以获取快照
+ImportStatus page = imports.current().snapshot();
+for (ImportStatus.Group group : page.groups) {
+    Double last = group.lastAverageMinutesPerFile;
+}
 ```
 
-- 平均值只统计成功完成的 Job，从开始执行到返回，包含读取、拆行和写库，排除线程池排队和最后的成功回调。首个文件完成前返回 `-1`。批次失败或取消后仍可查询此前成功文件的平均耗时。
-- 估算使用本批分配的并发数，扣除各文件已运行的时间，再按平均耗时将排队文件分给预计最早空闲的线程。假设 20 个文件由 4 个线程并行导入，前 4 个同时用 10 分钟完成，平均每个文件 10 分钟，剩余约 40 分钟。第二批运行 2 分钟后还剩约 38 分钟。
-- 剩余时间向上取整，仍有文件时最少显示 1 分钟。无样本、取消中、已取消或失败时返回 `-1`。文件全部完成后返回 0，此时可能处于 `FINALIZING`，仍在执行后续操作。用 `getState()` 判断是否成功，用 `isTerminated()` 确认任务组已结束。
-- 小文件先完成、拆行数量差异、线程池繁忙或 JDBC 阻塞都会影响准确度。只在文件开始和完成时记录时间，查询时按工作线程估算，不扫描文件或逐行计时。
+- 使用 `group(jobs)` 或 `submit(jobs, onSuccess)` 时默认标签为 `default`。标签去除首尾空格、区分大小写，计划内不可重复。空分组会被拒绝。并发上限取最大分组文件数和管理器剩余名额的较小值，保留至整个计划结束。线程池由调用方管理。
+- 每条独立导入流程使用自己的管理器，写入同一暂存表时须禁止批次重叠。`current()` 始终指向最近一次提交，关注指定批次请保留返回的任务句柄。`task.cancel()` 取消整个计划，一组取消或失败会跳过后续组。此前的提交不会自动撤销，重用暂存资源前应检查 `isTerminated()`。
+- 在首次提交前调用 `restoreAverageMinutes(Map<String,Double>)`，每组传入以分钟为单位的有限正数。数据库没有历史时传空 Map，首次导入前的 IDLE 快照只显示已恢复的标签。页面遍历 `groups`，只对已知标签调用 `getGroup(tag)`，未知标签会抛出异常。成功回调正常返回后自动更新内存历史。持久化交给应用处理。如果切表和保存历史分开提交，失败重试前请核对实际结果。
+- 不可变快照包含状态、当前组、文件总数、已完成数、活跃数、完成百分比、平均耗时、预计剩余分钟和按顺序排列的分组列表。各组的 `averageMinutesPerFile` 只统计本次成功文件，`lastAverageMinutesPerFile` 表示最近成功批次的均值。失败或取消保留上一次成功历史。未知值在 JSON 中为 null，原有任务数值方法返回 -1。
+- 在声明 B 组后，可用 `initialAverageMinutes("GroupB", 20)` 单次覆盖起始估算。每组在首轮文件完成时逐步用实测值替代历史值。例如并发数为 4，完成 1 个文件时按 25% 实测、75% 历史计算预计时间，完成 4 个后只用实测。没有历史时，从首个文件成功后开始估算。当前平均值始终只取实测耗时。
+- 各组单独考虑并发、已运行时长和最后不足一轮的文件，剩余分钟向上取整。总预计时间为顺序执行的各组估算之和，任一未完成组缺少估算时总值未知。4 个线程、两组各 10 个文件、上次均值分别为 12 和 20 分钟时，初始预计 36 + 60 = 96 分钟。无需预扫文件或逐行采样。
+- `FINALIZING` 时文件进度可以是 100%，预计剩余时间为 0。成功回调只在锁外执行一次，进入此阶段后不能取消。回调异常时即使各组文件都成功，整个计划仍会标记为 `FAILED`。最终结果以 `state` 为准。
 
 ## 直接投影规则
 

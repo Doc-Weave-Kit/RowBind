@@ -47,9 +47,13 @@ for (Path file : files) {
 ImportTask group = imports.submit(jobs, this::afterAllFiles);
 ```
 
-The manager rejects excess groups, reserves up to four workers across groups and
+For serial groups, per-tag historical estimates and controller snapshots, see
+[the import guide](IMPORT-GUIDE.md#ordered-groups-progress-and-history) or
+[分组导入与历史耗时](IMPORT-GUIDE.zh-CN.md#顺序分组文件进度与历史耗时).
+
+The manager rejects excess plans, reserves up to four workers across plans and
 runs the success callback once on the last worker after all file jobs return.
-The group enters `FINALIZING` before invoking the callback outside the task lock.
+The plan enters `FINALIZING` before invoking the callback outside the task lock.
 If cancellation wins first, the callback is skipped. During finalization, both
 task and token cancellation return false. Wait for termination before using
 the result. A thrown callback, including a cancellation exception, means
