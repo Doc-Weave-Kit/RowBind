@@ -42,6 +42,7 @@ public final class Build {
             List<String> sums = new ArrayList<>();
             Path core = module(ROOT,"rowbind",version,work,"","RowBindTest");
             sums.add(checksum(core));
+            sums.add(checksum(standaloneSources(stage, work, null)));
             if (driver != null) {
                 Path sql = module(ADAPTER,"rowbind-mssql",version,work,
                         core+File.pathSeparator+driver,"mssql.AdapterChecks");
@@ -51,7 +52,7 @@ public final class Build {
             Files.delete(tmp); // Tests must close and remove their temporary files.
             Files.write(stage.resolve("SHA256SUMS"),(String.join("\n",sums)+"\n").getBytes(StandardCharsets.US_ASCII));
             // Publish only after every requested module has passed its tests.
-            try (DirectoryStream<Path> old = Files.newDirectoryStream(output, p -> p.getFileName().toString().startsWith("rowbind-") && (p.toString().endsWith(".jar") || p.getFileName().toString().equals("rowbind-mssql-standalone-sources.zip")))) {
+            try (DirectoryStream<Path> old = Files.newDirectoryStream(output, p -> p.getFileName().toString().startsWith("rowbind-") && (p.toString().endsWith(".jar") || p.getFileName().toString().endsWith("-standalone-sources.zip")))) {
                 for (Path file : old) if (Files.isRegularFile(file)) Files.delete(file);
             }
             try (DirectoryStream<Path> artifacts = Files.newDirectoryStream(stage)) {
@@ -67,8 +68,9 @@ public final class Build {
 
     /** Merge production source trees at package root; reject collisions and compile the merged tree. */
     private static Path standaloneSources(Path stage, Path work, String driver) throws Exception {
-        Path merged = Files.createDirectory(work.resolve("standalone-sources"));
-        for (Path module : Arrays.asList(ROOT, ADAPTER)) {
+        String name = driver == null ? "rowbind" : "rowbind-mssql";
+        Path merged = Files.createDirectory(work.resolve(name+"-standalone-sources"));
+        for (Path module : driver == null ? Collections.singletonList(ROOT) : Arrays.asList(ROOT, ADAPTER)) {
             Path source = module.resolve("src/main/java");
             for (Path file : paths(source,false)) {
                 if (!Files.isRegularFile(file) || !file.toString().endsWith(".java")) continue;
@@ -77,8 +79,9 @@ public final class Build {
                 Files.copy(file,dest); // Fail on duplicate package paths instead of silently overwriting.
             }
         }
-        compile(merged,Files.createDirectory(work.resolve("standalone-classes")),driver);
-        Path zip = stage.resolve("rowbind-mssql-standalone-sources.zip");
+        Path classes = Files.createDirectory(work.resolve(name+"-standalone-classes"));
+        compile(merged,classes,driver == null ? classes.toString() : driver);
+        Path zip = stage.resolve(name+"-standalone-sources.zip");
         try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(zip))) {
             for (Path file : paths(merged,false)) {
                 if (Files.isRegularFile(file))
