@@ -105,3 +105,7 @@ Maven 的 JAR 分别位于 `target/` 和 `rowbind-mssql/target/`。
 `all` 按适配器 POM 里的版本通过 Maven 获取编译驱动。Linux 任务上传 JAR 和校验文件，
 Windows 任务单独检查 `build.bat core`。工作流不上传驱动，不自动发布 Release 或 Maven Central。
 GitHub Enterprise Cloud 若限制外部下载，也应选用内网模板并调整 Action 版本。
+
+## 独立源码包
+
+`all` 模式额外生成 `rowbind-mssql-standalone-sources.zip`，包含 Core 和 MSSQL 模块的全部生产 Java 源码及许可证。解压后将 `io/` 目录复制到项目的 `src/main/java`，并使用项目已有的兼容 Microsoft JDBC 驱动。源码包不包含编译产物、测试或 JDBC 驱动。合并源码会在发布前重新编译，ZIP 的哈希也会写入 `SHA256SUMS`。GitHub Actions 的 Artifacts 中可下载此文件。
