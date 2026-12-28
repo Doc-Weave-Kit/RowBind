@@ -22,6 +22,7 @@ public final class Build {
         String mode = args.length == 0 ? "core" : args[0];
         if (args.length > 1 || !("core".equals(mode) || "all".equals(mode)))
             throw new IllegalArgumentException("Usage: build [core|all]");
+        boolean sources = "true".equalsIgnoreCase(System.getenv("BUILD_SOURCES"));
         String version = version(ROOT);
         String driver = null;
         if ("all".equals(mode)) {
@@ -42,12 +43,12 @@ public final class Build {
             List<String> sums = new ArrayList<>();
             Path core = module(ROOT,"rowbind",version,work,"","RowBindTest");
             sums.add(checksum(core));
-            sums.add(checksum(standaloneSources(stage, work, null)));
+            if (sources) sums.add(checksum(standaloneSources(stage, work, null)));
             if (driver != null) {
                 Path sql = module(ADAPTER,"rowbind-mssql",version,work,
                         core+File.pathSeparator+driver,"mssql.AdapterChecks");
                 sums.add(checksum(sql));
-                sums.add(checksum(standaloneSources(stage, work, driver)));
+                if (sources) sums.add(checksum(standaloneSources(stage, work, driver)));
             }
             Files.delete(tmp); // Tests must close and remove their temporary files.
             Files.write(stage.resolve("SHA256SUMS"),(String.join("\n",sums)+"\n").getBytes(StandardCharsets.US_ASCII));
