@@ -37,7 +37,7 @@ PowerShell users can compare hashes against the manifest.
 $env:MSSQL_JDBC_JAR = 'C:\Java libs\mssql-jdbc-13.6.2.jre8.jar'
 .\build.bat all
 if ($LASTEXITCODE -ne 0) { throw 'RowBind build failed' }
-Get-FileHash .\target\dist\all\*.jar -Algorithm SHA256
+Get-ChildItem .\target\dist\all\* -Include *.jar,*.zip | Get-FileHash -Algorithm SHA256
 Get-Content .\target\dist\all\SHA256SUMS
 ```
 
@@ -47,7 +47,8 @@ Get-Content .\target\dist\all\SHA256SUMS
 - `rowbind-mssql-0.1.0-SNAPSHOT.jar` contains only the adapter. Bulk Copy also
   needs the core and the JDBC driver at runtime. Check visibility before using
   a Liberty shared driver and avoid duplicate driver copies.
-- `SHA256SUMS` covers the JARs. The offline build reads module versions from
+- `rowbind-mssql-standalone-sources.zip` is produced in all mode. It contains the core and adapter production Java sources at their package paths, plus the license. Extract it and copy the `io/` directory into your project's `src/main/java`; provide your own compatible Microsoft JDBC driver. No compiled classes or tests are included. The merged sources are compiled before publication.
+- `SHA256SUMS` covers the JARs and source ZIP. The offline build reads module versions from
   the POMs. Each manifest records the version, UTC time and commit when known.
   A ZIP without Git metadata reports `unknown`. Reimported repositories report
   the internal commit. Timestamps can change hashes across builds.
