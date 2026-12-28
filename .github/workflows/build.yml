@@ -40,6 +40,8 @@ jobs:
             "-DoutputDirectory=$RUNNER_TEMP/jdbc"
           echo "MSSQL_JDBC_JAR=$RUNNER_TEMP/jdbc/mssql-jdbc-$version.jar" >> "$GITHUB_ENV"
       - name: Build, test and verify archives
+        env:
+          BUILD_SOURCES: ${{ github.event_name == 'workflow_dispatch' }}
         run: |
           sh build.sh "$MODULES"
           cd "target/dist/$MODULES"
