@@ -11,6 +11,7 @@ public final class ConcurrencyChecks {
     public static void main(String[] args) throws Exception {
         timingChecks();
         GroupedImportChecks.run();
+        awaitAndErrorChecks();
         ContainerThreads.Lookup missing = n -> { throw new NameNotFoundException(n); };
         Executor local = Runnable::run;
         check(new ContainerThreads("Apache Tomcat/9",missing).executor(local) == local);
@@ -67,6 +68,86 @@ public final class ConcurrencyChecks {
             check(NumberSlice.parse(sparse,1,RowBuffer.DECIMAL,decimal,1,9,false,false));
             check(new java.math.BigDecimal("-1.230e+4").equals(sparse.nativeValue(1,RowBuffer.target(java.math.BigDecimal.class),false,null)));
         System.out.println("Concurrency checks passed");
+    }
+
+    private static void awaitAndErrorChecks() throws Exception {
+        List<Runnable> queued = new ArrayList<>();
+        ImportManager manual = new ImportManager(queued::add,1);
+        AtomicInteger callbacks = new AtomicInteger();
+        ImportTask task = manual.plan().group(Collections.singletonList(t -> {}))
+                .onSuccess(callbacks::incrementAndGet)
+                .onError(e -> { throw new AssertionError("unexpected error"); }).submit();
+        try { task.await(Duration.ZERO); throw new AssertionError("expected timeout"); }
+        catch (TimeoutException expected) { check(!task.isTerminated()); }
+        Thread.currentThread().interrupt();
+        try { task.await(); throw new AssertionError("expected interruption"); }
+        catch (InterruptedException expected) { check(!task.isTerminated()); }
+        queued.remove(0).run();
+        check(task.await().state == ImportTask.State.SUCCEEDED && callbacks.get()==1);
+        task.awaitTermination();
+        check(task.await(Duration.ZERO).completedFiles==1);
+        try { new ImportManager(Runnable::run,1).current().await(); throw new AssertionError(); }
+        catch (IllegalStateException expected) { }
+
+        RuntimeException root = new RuntimeException("file"), observer = new RuntimeException("observer");
+        AtomicInteger failures = new AtomicInteger();
+        ImportManager direct = new ImportManager(Runnable::run,1);
+        ImportTask failed = direct.plan().group("A",Collections.singletonList(t -> { throw root; }))
+                .group("B",Collections.singletonList(t -> { throw new AssertionError("skipped"); }))
+                .onSuccess(() -> { throw new AssertionError("unexpected success"); })
+                .onError((status,cause) -> {
+                    check(status.state==ImportTask.State.FAILED && status.activeFiles==0);
+                    check(status.getGroup("B").state==ImportStatus.GroupState.SKIPPED);
+                    check(cause==root);
+                    failures.incrementAndGet();
+                    throw observer;
+                }).submit();
+        try { failed.await(); throw new AssertionError(); }
+        catch (ExecutionException expected) {
+            check(expected.getCause()==root && root.getSuppressed().length==1
+                    && root.getSuppressed()[0]==observer);
+        }
+        check(failures.get()==1 && failed.isTerminated());
+        RuntimeException publish = new RuntimeException("publish");
+        ImportTask finalFailure = direct.plan().group(Collections.singletonList(t -> {}))
+                .onSuccess(() -> { throw publish; })
+                .onError(e -> { check(e==publish); failures.incrementAndGet(); }).submit();
+        try { finalFailure.await(Duration.ZERO); throw new AssertionError(); }
+        catch (ExecutionException expected) { check(expected.getCause()==publish); }
+        check(failures.get()==2);
+
+        ImportTask cancelled = manual.plan().group(Collections.singletonList(t -> {}))
+                .onError(e -> failures.incrementAndGet()).submit();
+        check(cancelled.cancel());
+        cancelled.awaitTermination();
+        try { cancelled.await(); throw new AssertionError(); }
+        catch (CancellationException expected) { check(failures.get()==2); }
+        queued.remove(0).run();
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
+        CountDownLatch errorEntered = new CountDownLatch(1), errorRelease = new CountDownLatch(1);
+        try {
+            ImportTask running = new ImportManager(pool,2).plan().group(Arrays.asList(
+                    t -> { entered.countDown(); release.await(); },
+                    t -> { entered.await(); throw new IllegalStateException("file"); }))
+                    .onError((status,cause) -> {
+                        errorEntered.countDown();
+                        try { errorRelease.await(); }
+                        catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                    }).submit();
+            check(entered.await(3,TimeUnit.SECONDS));
+            try { running.await(Duration.ZERO); throw new AssertionError(); }
+            catch (TimeoutException expected) { check(errorEntered.getCount()==1); }
+            release.countDown();
+            check(errorEntered.await(3,TimeUnit.SECONDS));
+            check(!running.isTerminated() && running.getState()==ImportTask.State.FAILED);
+            try { running.await(Duration.ZERO); throw new AssertionError(); }
+            catch (TimeoutException expected) { }
+            errorRelease.countDown();
+            try { running.await(Duration.ofSeconds(3)); throw new AssertionError(); }
+            catch (ExecutionException expected) { check(expected.getCause() instanceof IllegalStateException); }
+        } finally { release.countDown(); errorRelease.countDown(); pool.shutdownNow(); }
     }
 
     private static void timingChecks() {

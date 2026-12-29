@@ -187,3 +187,5 @@ loader in a normal JVM. It does not verify a Liberty redeployment.
 禁止持锁等待子任务，也不要占满同一线程池再提交并等待。只捕获明确需要的不可变上下文，
 通过关闭动作恢复之前的 MDC 或 ThreadLocal。作用域仅覆盖单个文件任务。身份由容器传播，
 禁止复制事务、连接、请求对象和任意线程变量。观察结果后释放任务句柄。
+
+Use `task.await()` or `task.await(Duration)` on an independent caller thread when subsequent work must run there. `onError` observes the original failure after file workers stop; termination includes completion of both success and error callbacks. Neither wait timeout nor waiter interruption cancels the task. Never await the same task from a job or callback, or block a saturated shared executor. See the import guide for the exception contract.

@@ -2,6 +2,7 @@ package io.github.chrislee0.rowbind;
 
 import java.util.*;
 import java.util.function.Consumer;
+import java.util.function.BiConsumer;
 import static io.github.chrislee0.rowbind.ImportManager.Job;
 
 /** Single-use builder. Add groups in execution order and one job per file. */
@@ -10,6 +11,7 @@ public final class ImportPlan {
     private final Map<String,Job[]> groups = new LinkedHashMap<>();
     private final Map<String,Double> initial = new HashMap<>();
     private Consumer<ImportStatus> success = status -> {};
+    private BiConsumer<ImportStatus,Throwable> error = (status,cause) -> {};
     private boolean submitted;
 
     ImportPlan(ImportManager manager) { this.manager = manager; }
@@ -63,11 +65,27 @@ public final class ImportPlan {
         return this;
     }
 
+    /** Observe failures after file jobs stop; cancellation alone is not an error. */
+    public ImportPlan onError(Consumer<Throwable> callback) {
+        Objects.requireNonNull(callback);
+        return onError((status,cause) -> callback.accept(cause));
+    }
+
+    /**
+     * Called once on failure, including a failing success callback, outside the task lock.
+     * The original cause remains authoritative. Do not await this task inside the callback.
+     */
+    public ImportPlan onError(BiConsumer<ImportStatus,Throwable> callback) {
+        mutable();
+        error = Objects.requireNonNull(callback);
+        return this;
+    }
+
     public ImportTask submit() {
         mutable();
         if (groups.isEmpty()) throw new IllegalArgumentException("Empty plan");
         submitted = true;
-        try { return manager.submit(groups, initial, success); }
-        finally { groups.clear(); success = null; }
+        try { return manager.submit(groups, initial, success, error); }
+        finally { groups.clear(); success = null; error = null; }
     }
 }

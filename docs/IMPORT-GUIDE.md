@@ -372,6 +372,21 @@ for (ImportStatus.Group group : page.groups) {
 - Each group accounts for concurrent workers, elapsed time of active jobs and incomplete final rounds. Group estimates round up to minutes. The total adds the sequential estimates and stays unknown if any unfinished group lacks an estimate. With four workers and ten files in each group, 12 and 20 minutes per file yield 36 + 60 = 96 minutes. No row sampling or pre-scan is needed.
 - File progress can be 100% and ETA zero in `FINALIZING`. The callback runs once outside the task lock and cannot be cancelled. A callback failure marks the plan `FAILED` even if all file jobs succeeded. The overall outcome comes from `state`.
 
+### Waiting and failure callbacks
+
+```java
+ImportStatus result = imports.plan()
+        .group("A", jobsA)
+        .group("B", jobsB)
+        .onError((status, cause) -> logFailure(status, cause))
+        .submit()
+        .await();
+publishStaging(); // on the original calling thread
+```
+
+- `await()` returns the successful final snapshot; `await(Duration)` additionally throws `TimeoutException` when the wait expires. Both throw `ExecutionException` with the original failure, `CancellationException` on cancellation, or `InterruptedException` when the waiting thread is interrupted. Neither timeout nor interruption cancels the import. `awaitTermination()` waits without interpreting the outcome; the existing timed variant returns a boolean. Awaiting success on the IDLE sentinel throws `IllegalStateException`.
+- `onError(Consumer<Throwable>)` and `onError(BiConsumer<ImportStatus,Throwable>)` run once for a FAILED task, after file jobs stop, including failures from `onSuccess`. Cancellation alone does not invoke them. The callback runs outside the task lock on the finalizing thread (not necessarily the submitter); its exception is suppressed on the original cause. Termination is signalled only after callbacks and manager release. Use `isTerminated()`, not terminal state alone, before reusing staging. Do not await the same task inside a job or callback or from a saturated shared executor. Admission rejection before a task exists throws from `submit()` and cannot invoke the callback; executor rejection after admission follows the task failure path, and first-stage dispatch may also throw from `submit()`.
+
 ## Direct projection rules
 
 ```java

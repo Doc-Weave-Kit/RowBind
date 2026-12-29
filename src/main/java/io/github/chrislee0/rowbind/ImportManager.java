@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Consumer;
+import java.util.function.BiConsumer;
 
 /** Bounded admission across groups. The caller owns the executor. */
 public final class ImportManager {
@@ -68,14 +69,15 @@ public final class ImportManager {
         return plan().group(jobs).onSuccess(onSuccess).submit();
     }
 
-    ImportTask submit(Map<String,Job[]> groups, Map<String,Double> initial, Consumer<ImportStatus> success) {
+    ImportTask submit(Map<String,Job[]> groups, Map<String,Double> initial, Consumer<ImportStatus> success,
+                      BiConsumer<ImportStatus,Throwable> error) {
         int width = 0;
         for (Job[] jobs : groups.values()) width = Math.max(width, jobs.length);
         ImportTask task;
         synchronized (this) {
             if (stopped || reserved == parallelism) throw new RejectedExecutionException("Stopped or full");
             int lanes = Math.min(width, parallelism-reserved);
-            task = new ImportTask(this,executor,groups,lanes,history,initial,success);
+            task = new ImportTask(this,executor,groups,lanes,history,initial,success,error);
             active.add(task);
             reserved += lanes;
             current = task;

@@ -372,6 +372,22 @@ for (ImportStatus.Group group : page.groups) {
 - 各组单独考虑并发、已运行时长和最后不足一轮的文件，剩余分钟向上取整。总预计时间为顺序执行的各组估算之和，任一未完成组缺少估算时总值未知。4 个线程、两组各 10 个文件、上次均值分别为 12 和 20 分钟时，初始预计 36 + 60 = 96 分钟。无需预扫文件或逐行采样。
 - `FINALIZING` 时文件进度可以是 100%，预计剩余时间为 0。成功回调只在锁外执行一次，进入此阶段后不能取消。回调异常时即使各组文件都成功，整个计划仍会标记为 `FAILED`。最终结果以 `state` 为准。
 
+### 等待完成与失败回调
+
+```java
+ImportStatus result = imports.plan()
+        .group("A", jobsA)
+        .group("B", jobsB)
+        .onError((status, cause) -> logFailure(status, cause))
+        .submit()
+        .await();
+publishStaging(); // 在原调用线程执行
+```
+
+- `await()` 等待成功并返回最终快照；`await(Duration)` 超时抛出 `TimeoutException`。失败抛出带有原始原因的 `ExecutionException`，取消抛出 `CancellationException`，等待线程被中断抛出 `InterruptedException`。超时和中断均不会自动取消导入。`awaitTermination()` 仅等待结束，不判断结果；已有的限时版本返回布尔值。对 IDLE 占位任务调用 `await` 会抛出 `IllegalStateException`。
+- `onError(Consumer<Throwable>)` 与 `onError(BiConsumer<ImportStatus,Throwable>)` 在文件任务均停止后对 FAILED 任务执行一次，包括成功回调抛异常。主动取消不触发。回调由完成收尾的线程在锁外执行，不保证是提交线程；回调异常作为 suppressed exception 保留在原始异常上。回调结束且管理器释放名额后才通知等待线程。复用暂存表前检查 `isTerminated()`，不要只看终态。不要在任务自身的 job、回调或已饱和的同一线程池内等待。任务尚未创建的提交拒绝直接抛出异常，不触发回调；接纳后线程池拒绝按任务失败处理，首组调度也可能直接从 `submit()` 抛异常。
+
+
 ## 直接投影规则
 
 ```java

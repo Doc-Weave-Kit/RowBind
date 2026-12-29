@@ -5,6 +5,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 import java.util.function.Consumer;
+import java.util.function.BiConsumer;
 import static io.github.chrislee0.rowbind.ImportManager.Job;
 import static io.github.chrislee0.rowbind.ImportStatus.GroupState;
 
@@ -21,6 +22,7 @@ public final class ImportTask {
     private ImportManager owner;
     private Executor executor;
     private Consumer<ImportStatus> success;
+    private BiConsumer<ImportStatus,Throwable> error;
     private int index, remaining;
     private volatile int completed;
     private volatile Throwable failure;
@@ -59,11 +61,13 @@ public final class ImportTask {
     }
 
     ImportTask(ImportManager owner, Executor executor, Map<String,Job[]> groups, int lanes,
-               Map<String,Double> history, Map<String,Double> initial, Consumer<ImportStatus> success) {
+               Map<String,Double> history, Map<String,Double> initial, Consumer<ImportStatus> success,
+               BiConsumer<ImportStatus,Throwable> error) {
         idle = null;
         this.owner = owner;
         this.executor = executor;
         this.success = success;
+        this.error = error;
         this.lanes = lanes;
         int count = 0;
         for (Map.Entry<String,Job[]> e : groups.entrySet()) {
@@ -187,10 +191,20 @@ public final class ImportTask {
             synchronized (lock) {
                 state = failure != null ? State.FAILED : publish ? State.SUCCEEDED : State.CANCELLED;
             }
-            owner.finished(this,lanes,averages);
-            owner = null;
-            executor = null;
-            done.countDown();
+            try {
+                // The original failure is authoritative; observers cannot replace it.
+                // State is terminal here, but termination is not signalled until this callback exits.
+                if (state == State.FAILED) error.accept(snapshot(),failure);
+            } catch (Throwable callbackFailure) {
+                if (callbackFailure != failure) failure.addSuppressed(callbackFailure);
+                if (callbackFailure instanceof InterruptedException) Thread.currentThread().interrupt();
+            } finally {
+                error = null;
+                owner.finished(this,lanes,averages);
+                owner = null;
+                executor = null;
+                done.countDown();
+            }
         }
     }
 
@@ -255,7 +269,39 @@ public final class ImportTask {
         if (timeout.isNegative()) throw new IllegalArgumentException("Negative timeout");
         return timeout.toNanos();
     }
+    /** Wait for termination including callbacks, regardless of outcome. Does not cancel on interruption. */
+    public void awaitTermination() throws InterruptedException {
+        done.await();
+    }
+
+    /** A false result does not cancel the task. */
     public boolean awaitTermination(Duration timeout) throws InterruptedException {
         return done.await(nanos(timeout),TimeUnit.NANOSECONDS);
+    }
+
+    /**
+     * Wait for successful termination, including callbacks, and return the final snapshot.
+     * Never wait from this task's jobs or callbacks, or from a saturated shared executor.
+     * Interruption affects the waiter only.
+     */
+    public ImportStatus await() throws InterruptedException, ExecutionException {
+        awaitTermination();
+        return requireSuccess();
+    }
+
+    /** Like await(), but a timeout does not cancel the task. */
+    public ImportStatus await(Duration timeout)
+            throws InterruptedException, ExecutionException, TimeoutException {
+        if (!awaitTermination(timeout)) throw new TimeoutException("Import did not terminate");
+        return requireSuccess();
+    }
+
+    private ImportStatus requireSuccess() throws ExecutionException {
+        switch (getState()) {
+            case SUCCEEDED: return snapshot();
+            case FAILED: throw new ExecutionException(failure());
+            case CANCELLED: throw new CancellationException("Import cancelled");
+            default: throw new IllegalStateException("No completed import: " + getState());
+        }
     }
 }
